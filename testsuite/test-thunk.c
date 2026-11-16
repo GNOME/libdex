@@ -211,6 +211,167 @@ test_block_release (void)
     }
 }
 
+static DexFuture *
+thread_work (gpointer data)
+{
+  State *state = data;
+
+  g_mutex_lock (&state->mutex);
+  state->running = TRUE;
+  g_cond_signal (&state->cond);
+  while (!state->proceed)
+    g_cond_wait (&state->cond, &state->mutex);
+  g_assert_cmpint (g_atomic_int_get (&state->destroyed), ==, 0);
+  g_mutex_unlock (&state->mutex);
+  return dex_ref (state->release);
+}
+
+static void
+test_abandoned_thread (void)
+{
+  State state = { .expected_thread = g_thread_self () };
+  DexFuture *future;
+
+  g_mutex_init (&state.mutex);
+  g_cond_init (&state.cond);
+  state.release = dex_promise_new ();
+  future = dex_thread_spawn ("thunk-worker", thread_work, &state, state_destroy);
+  g_mutex_lock (&state.mutex);
+  while (!state.running)
+    g_cond_wait (&state.cond, &state.mutex);
+  g_mutex_unlock (&state.mutex);
+  dex_unref (future);
+  while (g_main_context_pending (NULL))
+    g_main_context_iteration (NULL, FALSE);
+  g_assert_cmpint (state.destroyed, ==, 0);
+  g_mutex_lock (&state.mutex);
+  state.proceed = TRUE;
+  g_cond_signal (&state.cond);
+  g_mutex_unlock (&state.mutex);
+  while (g_main_context_pending (NULL))
+    g_main_context_iteration (NULL, FALSE);
+  g_assert_cmpint (state.destroyed, ==, 0);
+  dex_promise_resolve_boolean (state.release, TRUE);
+  wait_destroyed (&state);
+  dex_unref (state.release);
+  g_cond_clear (&state.cond);
+  g_mutex_clear (&state.mutex);
+}
+
+static DexFuture *
+pool_work (gpointer data)
+{
+  State *state = data;
+
+  g_assert_true (g_thread_self () != state->expected_thread);
+  return invoke (data);
+}
+
+static DexFuture *
+thread_no_result (gpointer data)
+{
+  return NULL;
+}
+
+static void
+test_thread_no_result (void)
+{
+  State state = { .expected_thread = g_thread_self () };
+  DexFuture *future;
+  GError *error = NULL;
+
+  future = dex_thread_spawn (NULL, thread_no_result, &state, state_destroy);
+  wait_destroyed (&state);
+  g_assert_null (dex_future_get_value (future, &error));
+  g_assert_error (error, DEX_ERROR, DEX_ERROR_UNKNOWN);
+  g_clear_error (&error);
+  dex_unref (future);
+}
+
+static void
+test_pool_cleanup (void)
+{
+  for (guint closed = 0; closed < 2; closed++)
+    {
+      State state = { .expected_thread = g_thread_self () };
+      DexThreadPool *pool = dex_thread_pool_new (1);
+      DexFuture *future;
+      GError *error = NULL;
+
+      if (closed)
+        dex_future_disown (dex_thread_pool_close (pool, DEX_THREAD_POOL_SHUTDOWN_DRAIN));
+
+      future = dex_thread_pool_submit (pool, NULL, pool_work, &state, state_destroy);
+      dex_future_disown (dex_ref (future));
+      wait_destroyed (&state);
+      if (closed)
+        {
+          g_assert_null (dex_future_get_value (future, &error));
+          g_assert_error (error, DEX_ERROR, DEX_ERROR_SEMAPHORE_CLOSED);
+          g_assert_cmpint (state.called, ==, 0);
+          g_clear_error (&error);
+        }
+      else
+        {
+          g_assert_cmpint (dex_await_int (dex_ref (future), &error), ==, 42);
+          g_assert_no_error (error);
+          g_assert_cmpint (state.called, ==, 1);
+        }
+      dex_unref (future);
+      dex_unref (pool);
+    }
+}
+
+static gpointer
+close_pool (gpointer data)
+{
+  return dex_thread_pool_close (data, DEX_THREAD_POOL_SHUTDOWN_CANCEL_QUEUED);
+}
+
+static void
+test_pool_cancel_cleanup (void)
+{
+  State running = { .expected_thread = g_thread_self () };
+  State queued = { .expected_thread = g_thread_self () };
+  DexThreadPool *pool = dex_thread_pool_new (1);
+  DexFuture *active;
+  DexFuture *pending;
+  DexFuture *close;
+  GError *error = NULL;
+
+  g_mutex_init (&running.mutex);
+  g_cond_init (&running.cond);
+  running.release = dex_promise_new ();
+  active = dex_thread_pool_submit (pool, NULL, thread_work, &running, state_destroy);
+  g_mutex_lock (&running.mutex);
+  while (!running.running)
+    g_cond_wait (&running.cond, &running.mutex);
+  g_mutex_unlock (&running.mutex);
+
+  pending = dex_thread_pool_submit (pool, NULL, pool_work, &queued, state_destroy);
+  close = g_thread_join (g_thread_new ("pool-close", close_pool, pool));
+  g_assert_cmpint (queued.destroyed, ==, 0);
+  wait_destroyed (&queued);
+  g_assert_cmpint (queued.called, ==, 0);
+  g_assert_null (dex_future_get_value (pending, &error));
+  g_assert_error (error, DEX_ERROR, DEX_ERROR_SEMAPHORE_CLOSED);
+  g_clear_error (&error);
+
+  g_mutex_lock (&running.mutex);
+  running.proceed = TRUE;
+  g_cond_signal (&running.cond);
+  g_mutex_unlock (&running.mutex);
+  dex_promise_resolve_boolean (running.release, TRUE);
+  wait_destroyed (&running);
+  dex_unref (active);
+  dex_unref (pending);
+  dex_unref (close);
+  dex_unref (pool);
+  dex_unref (running.release);
+  g_cond_clear (&running.cond);
+  g_mutex_clear (&running.mutex);
+}
+
 int
 main (int argc, char *argv[])
 {
@@ -221,5 +382,9 @@ main (int argc, char *argv[])
   g_test_add_func ("/thunk/scheduled", test_scheduled);
   g_test_add_func ("/thunk/concurrent-release", test_concurrent_release);
   g_test_add_func ("/thunk/block-release", test_block_release);
+  g_test_add_func ("/thunk/abandoned-thread", test_abandoned_thread);
+  g_test_add_func ("/thunk/thread-no-result", test_thread_no_result);
+  g_test_add_func ("/thunk/pool-cleanup", test_pool_cleanup);
+  g_test_add_func ("/thunk/pool-cancel-cleanup", test_pool_cancel_cleanup);
   return g_test_run ();
 }
