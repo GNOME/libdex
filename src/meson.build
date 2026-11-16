@@ -39,6 +39,7 @@ libdex_sources = [
   'dex-thread-pool-scheduler.c',
   'dex-thread-pool-worker.c',
   'dex-thread-storage.c',
+  'dex-thunk.c',
   'dex-timeout.c',
   'dex-version.c',
   'dex-waiter.c',
