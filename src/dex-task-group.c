@@ -333,8 +333,10 @@ dex_task_group_add (DexTaskGroup *group,
   /* take ownership of @future */
   g_queue_push_tail_link (&group->futures, &future->task_group_link);
   group->n_pending++;
+  dex_ref (future);
   dex_object_unlock (group);
   dex_future_chain (future, DEX_FUTURE (group));
+  dex_unref (future);
 
   return TRUE;
 }
