@@ -114,6 +114,12 @@ dex_task_group_propagate (DexFuture *future,
 
   dex_object_lock (group);
 
+  if (g_atomic_pointer_get (&completed->task_group) != group)
+    {
+      dex_object_unlock (group);
+      return TRUE;
+    }
+
   if (group->n_pending > 0)
     {
       group->n_pending--;
@@ -391,10 +397,27 @@ static void
 dex_task_group_cancel_child (DexTaskGroup *group,
                              DexFuture    *future)
 {
-  dex_future_abandon (future);
+  dex_object_lock (group);
 
+  if (g_atomic_pointer_get (&future->task_group) != group)
+    {
+      dex_object_unlock (group);
+      return;
+    }
+
+  g_queue_unlink (&group->futures, &future->task_group_link);
+  g_atomic_pointer_set (&future->task_group, NULL);
+
+  if (group->n_pending > 0)
+    group->n_pending--;
+
+  dex_object_unlock (group);
+
+  dex_future_abandon (future);
   dex_future_complete (future, NULL, g_error_copy (static_cancelled));
   dex_future_discard (future, DEX_FUTURE (group));
+
+  dex_unref (future);
 }
 
 static void
