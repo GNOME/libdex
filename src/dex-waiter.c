@@ -114,7 +114,7 @@ dex_waiter_wait (DexWaiter *self)
   g_return_if_fail (DEX_IS_WAITER (self));
 
   g_mutex_lock (&self->mutex);
-  if (dex_future_is_pending (DEX_FUTURE (self)))
+  while (dex_future_is_pending (DEX_FUTURE (self)))
     g_cond_wait (&self->cond, &self->mutex);
   g_mutex_unlock (&self->mutex);
 }
