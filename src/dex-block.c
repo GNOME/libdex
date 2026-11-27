@@ -276,6 +276,7 @@ dex_block_new (DexFuture         *future,
   DexBlock *block;
 
   g_return_val_if_fail (DEX_IS_FUTURE (future), NULL);
+  g_return_val_if_fail (scheduler != NULL || dex_scheduler_get_thread_default () != NULL, NULL);
 
   block = (DexBlock *)dex_object_create_instance (dex_block_type);
   block->scheduler = scheduler ? dex_ref (scheduler) : dex_scheduler_ref_thread_default ();
