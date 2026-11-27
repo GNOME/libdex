@@ -610,12 +610,13 @@ DexFuture *
   g_return_val_if_fail (DEX_IS_FUTURE (future), NULL);
   g_return_val_if_fail (callback != NULL, NULL);
 
-  return dex_block_new (future,
-                        NULL,
-                        DEX_BLOCK_KIND_THEN | DEX_BLOCK_KIND_LOOP,
-                        callback,
-                        callback_data,
-                        callback_data_destroy);
+  return _dex_block_new_full (future,
+                              NULL,
+                              NULL,
+                              (DEX_BLOCK_KIND_THEN | DEX_BLOCK_KIND_LOOP),
+                              callback,
+                              callback_data,
+                              callback_data_destroy);
 }
 
 /**
@@ -642,12 +643,13 @@ DexFuture *
   g_return_val_if_fail (DEX_IS_FUTURE (future), NULL);
   g_return_val_if_fail (callback != NULL, NULL);
 
-  return dex_block_new (future,
-                        NULL,
-                        DEX_BLOCK_KIND_CATCH | DEX_BLOCK_KIND_LOOP,
-                        callback,
-                        callback_data,
-                        callback_data_destroy);
+  return _dex_block_new_full (future,
+                              NULL,
+                              NULL,
+                              (DEX_BLOCK_KIND_CATCH | DEX_BLOCK_KIND_LOOP),
+                              callback,
+                              callback_data,
+                              callback_data_destroy);
 }
 
 /**
@@ -674,12 +676,13 @@ DexFuture *
   g_return_val_if_fail (DEX_IS_FUTURE (future), NULL);
   g_return_val_if_fail (callback != NULL, NULL);
 
-  return dex_block_new (future,
-                        NULL,
-                        DEX_BLOCK_KIND_THEN | DEX_BLOCK_KIND_CATCH | DEX_BLOCK_KIND_LOOP,
-                        callback,
-                        callback_data,
-                        callback_data_destroy);
+  return _dex_block_new_full (future,
+                              NULL,
+                              NULL,
+                              (DEX_BLOCK_KIND_FINALLY | DEX_BLOCK_KIND_LOOP),
+                              callback,
+                              callback_data,
+                              callback_data_destroy);
 }
 
 /**

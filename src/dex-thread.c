@@ -22,7 +22,7 @@
 
 #include <gobject/gvaluecollector.h>
 
-#include "dex-block-private.h"
+#include "dex-block.h"
 #include "dex-thunk-private.h"
 #include "dex-error.h"
 #include "dex-future-private.h"

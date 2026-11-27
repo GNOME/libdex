@@ -33,25 +33,40 @@ G_BEGIN_DECLS
 #define DEX_TYPE_BLOCK    (dex_block_get_type())
 #define DEX_BLOCK(obj)    (G_TYPE_CHECK_INSTANCE_CAST(obj, DEX_TYPE_BLOCK, DexBlock))
 #define DEX_IS_BLOCK(obj) (G_TYPE_CHECK_INSTANCE_TYPE(obj, DEX_TYPE_BLOCK))
+#define DEX_BLOCK_KIND_LOOP (1 << 2)
 
 typedef enum _DexBlockKind
 {
   DEX_BLOCK_KIND_THEN    = 1 << 0,
   DEX_BLOCK_KIND_CATCH   = 1 << 1,
-  DEX_BLOCK_KIND_LOOP    = 1 << 2,
   DEX_BLOCK_KIND_FINALLY = DEX_BLOCK_KIND_THEN | DEX_BLOCK_KIND_CATCH,
 } DexBlockKind;
 
 typedef struct _DexBlock DexBlock;
 
 DEX_AVAILABLE_IN_ALL
-GType         dex_block_kind_get_type (void);
+DexBlockKind  dex_block_get_kind      (DexBlock          *block);
+DEX_AVAILABLE_IN_ALL
+DexScheduler *dex_block_get_scheduler (DexBlock          *block);
 DEX_AVAILABLE_IN_ALL
 GType         dex_block_get_type      (void);
 DEX_AVAILABLE_IN_ALL
-DexBlockKind  dex_block_get_kind      (DexBlock *block);
-DEX_AVAILABLE_IN_ALL
-DexScheduler *dex_block_get_scheduler (DexBlock *block);
+GType         dex_block_kind_get_type (void);
+DEX_AVAILABLE_IN_1_3
+DexFuture    *dex_block_new           (DexFuture         *future,
+                                       DexScheduler      *scheduler,
+                                       DexBlockKind       kind,
+                                       DexFutureCallback  callback,
+                                       gpointer           callback_data,
+                                       GDestroyNotify     callback_data_destroy);
+DEX_AVAILABLE_IN_1_3
+DexFuture    *dex_block_new_full      (DexFuture         *future,
+                                       DexScheduler      *scheduler,
+                                       DexScheduler      *destroy_scheduler,
+                                       DexBlockKind       kind,
+                                       DexFutureCallback  callback,
+                                       gpointer           callback_data,
+                                       GDestroyNotify     callback_data_destroy);
 
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (DexBlock, dex_unref)
 

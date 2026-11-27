@@ -22,6 +22,7 @@
 #include "config.h"
 
 #include "dex-block-private.h"
+#include "dex-future-private.h"
 #include "dex-thunk-private.h"
 #include "dex-thread-storage-private.h"
 
@@ -34,7 +35,7 @@
  * You create these by chaining futures together using [ctor@Dex.Future.then],
  * [ctor@Dex.Future.catch], [ctor@Dex.Future.finally] and similar.
  *
- * Callback data destruction is queued on the captured scheduler, including when
+ * Callback data destruction is queued on the destruction scheduler, including when
  * the block is discarded before invocation. It may run after future completion.
  */
 
@@ -251,19 +252,19 @@ dex_block_init (DexBlock *block)
 
 /**
  * dex_block_new:
- * @future: (transfer full): a [class@Dex.Future] to process
- * @scheduler: (nullable): a [class@Dex.Scheduler] or %NULL
- * @kind: the kind of block
- * @callback: (scope notified): the callback for the block
- * @callback_data: the data for the callback
- * @callback_data_destroy: thunk destroy for @callback_data
+ * @future: (transfer full): a future to process
+ * @scheduler: (nullable): execution scheduler, or %NULL for the thread default
+ * @kind: %DEX_BLOCK_KIND_THEN, %DEX_BLOCK_KIND_CATCH, or %DEX_BLOCK_KIND_FINALLY
+ * @callback: (scope notified) (closure callback_data) (destroy callback_data_destroy): the callback
+ * @callback_data: (nullable): data for @callback
+ * @callback_data_destroy: (nullable): destroy notify for @callback_data
  *
- * Creates a new block that will process the result of @future.
+ * Creates a continuation of @future with callback execution and data
+ * destruction on @scheduler.
  *
- * The result of @callback will be assigned to the future returned
- * from this method.
+ * Returns: (transfer full): a new block
  *
- * Returns: (transfer full): a newly allocated [class@Dex.Block]
+ * Since: 1.3
  */
 DexFuture *
 dex_block_new (DexFuture         *future,
@@ -273,10 +274,76 @@ dex_block_new (DexFuture         *future,
                gpointer           callback_data,
                GDestroyNotify     callback_data_destroy)
 {
+  return dex_block_new_full (future,
+                             scheduler,
+                             NULL,
+                             kind,
+                             callback,
+                             callback_data,
+                             callback_data_destroy);
+}
+
+/**
+ * dex_block_new_full:
+ * @future: (transfer full): a future to process
+ * @scheduler: (nullable): execution scheduler, or %NULL for the thread default
+ * @destroy_scheduler: (nullable): destruction scheduler, or %NULL to use @scheduler
+ * @kind: %DEX_BLOCK_KIND_THEN, %DEX_BLOCK_KIND_CATCH, or %DEX_BLOCK_KIND_FINALLY
+ * @callback: (scope notified) (closure callback_data) (destroy callback_data_destroy): the callback
+ * @callback_data: (nullable): data for @callback
+ * @callback_data_destroy: (nullable): destroy notify for @callback_data
+ *
+ * Creates a continuation of @future with separate execution and data
+ * destruction schedulers.
+ *
+ * Data destruction is queued and may run after the block completes.
+ *
+ * You may not use %DEX_BLOCK_KIND_LOOP with this function.
+ *
+ * Returns: (transfer full): a new block
+ *
+ * Since: 1.3
+ */
+DexFuture *
+dex_block_new_full (DexFuture         *future,
+                    DexScheduler      *scheduler,
+                    DexScheduler      *destroy_scheduler,
+                    DexBlockKind       kind,
+                    DexFutureCallback  callback,
+                    gpointer           callback_data,
+                    GDestroyNotify     callback_data_destroy)
+{
+  g_return_val_if_fail (kind == DEX_BLOCK_KIND_THEN ||
+                        kind == DEX_BLOCK_KIND_CATCH ||
+                        kind == DEX_BLOCK_KIND_FINALLY, NULL);
+
+  return _dex_block_new_full (future,
+                              scheduler,
+                              destroy_scheduler,
+                              kind,
+                              callback,
+                              callback_data,
+                              callback_data_destroy);
+}
+
+DexFuture *
+_dex_block_new_full (DexFuture         *future,
+                     DexScheduler      *scheduler,
+                     DexScheduler      *destroy_scheduler,
+                     DexBlockKind       kind,
+                     DexFutureCallback  callback,
+                     gpointer           callback_data,
+                     GDestroyNotify     callback_data_destroy)
+{
   DexBlock *block;
 
   g_return_val_if_fail (DEX_IS_FUTURE (future), NULL);
+  g_return_val_if_fail (scheduler == NULL || DEX_IS_SCHEDULER (scheduler), NULL);
+  g_return_val_if_fail (destroy_scheduler == NULL || DEX_IS_SCHEDULER (destroy_scheduler), NULL);
   g_return_val_if_fail (scheduler != NULL || dex_scheduler_get_thread_default () != NULL, NULL);
+  g_return_val_if_fail ((kind & DEX_BLOCK_KIND_FINALLY) != 0, NULL);
+  g_return_val_if_fail ((kind & ~(DEX_BLOCK_KIND_FINALLY | DEX_BLOCK_KIND_LOOP)) == 0, NULL);
+  g_return_val_if_fail (callback != NULL, NULL);
 
   block = (DexBlock *)dex_object_create_instance (dex_block_type);
   block->scheduler = scheduler ? dex_ref (scheduler) : dex_scheduler_ref_thread_default ();
@@ -285,7 +352,7 @@ dex_block_new (DexFuture         *future,
   block->thunk = dex_thunk_new (G_CALLBACK (callback),
                                 callback_data,
                                 callback_data_destroy,
-                                block->scheduler);
+                                destroy_scheduler ? destroy_scheduler : block->scheduler);
 
   g_assert (block->scheduler != NULL);
 

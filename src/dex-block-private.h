@@ -21,16 +21,16 @@
 
 #pragma once
 
-#include "dex-future-private.h"
 #include "dex-block.h"
 
 G_BEGIN_DECLS
 
-DexFuture *dex_block_new (DexFuture         *future,
-                          DexScheduler      *scheduler,
-                          DexBlockKind       kind,
-                          DexFutureCallback  callback,
-                          gpointer           callback_data,
-                          GDestroyNotify     callback_data_destroy);
+DexFuture *_dex_block_new_full (DexFuture         *future,
+                                DexScheduler      *scheduler,
+                                DexScheduler      *destroy_scheduler,
+                                DexBlockKind       kind,
+                                DexFutureCallback  callback,
+                                gpointer           callback_data,
+                                GDestroyNotify     callback_data_destroy);
 
 G_END_DECLS

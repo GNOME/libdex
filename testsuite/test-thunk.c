@@ -22,7 +22,6 @@
 
 #include <libdex.h>
 
-#include "dex-block-private.h"
 #include "dex-thunk-private.h"
 
 typedef struct

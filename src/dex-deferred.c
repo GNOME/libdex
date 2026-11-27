@@ -22,7 +22,7 @@
 
 #include <gio/gio.h>
 
-#include "dex-block-private.h"
+#include "dex-block.h"
 #include "dex-thunk-private.h"
 #include "dex-deferred.h"
 #include "dex-error.h"

@@ -25,7 +25,7 @@
 #include "dex-closure.h"
 #include "dex-generator.h"
 #include "dex-thunk-private.h"
-#include "dex-block-private.h"
+#include "dex-block.h"
 #include "dex-coroutine-private.h"
 #include "dex-error.h"
 #include "dex-fd-private.h"

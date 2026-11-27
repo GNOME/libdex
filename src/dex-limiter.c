@@ -23,7 +23,7 @@
 
 #include <libdex.h>
 
-#include "dex-block-private.h"
+#include "dex-block.h"
 #include "dex-error.h"
 #include "dex-future-private.h"
 #include "dex-object-private.h"
