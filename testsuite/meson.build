@@ -42,6 +42,7 @@ testsuite = {
   'test-fiber': {},
   'test-file': {},
   'test-future': {},
+  'test-future-select': {},
   'test-future-list-model': {},
   'test-gio': {},
   'test-graph': {},

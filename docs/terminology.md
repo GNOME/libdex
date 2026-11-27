@@ -130,6 +130,19 @@ return dex_future_first (dex_timeout_new_seconds (60),
                          NULL);
 ```
 
+Use [ctor@Dex.Future.select] to get one child's result after the set resolves.
+Positions follow the order of the futures passed to the set constructor:
+
+```c
+DexFuture *result = dex_future_select (dex_future_all (first, second, third, NULL), 2);
+```
+
+This waits for the set to resolve, then provides the result of `third`, regardless
+of completion order. If the set rejects, its error is propagated. The selector
+takes ownership of the set and can be created on a thread without a scheduler.
+If a racing set has already discarded the selected future and that future is
+still pending when observed, the selector rejects with `G_IO_ERROR_CANCELLED`.
+
 ## Cancellable
 
 Many programmers who use GTK and GIO are familiar with [class@Gio.Cancellable].
