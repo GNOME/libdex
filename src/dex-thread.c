@@ -198,6 +198,7 @@ dex_thread_wait_for (DexFuture  *future,
                            G_IO_ERROR,
                            G_IO_ERROR_FAILED,
                            "Attempt to wait for future on scheduler controlled thread. This is not allowed.");
+      dex_unref (future);
       return FALSE;
     }
 
