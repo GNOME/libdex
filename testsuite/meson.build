@@ -43,6 +43,7 @@ testsuite = {
   'test-file': {},
   'test-future': {},
   'test-future-select': {},
+  'test-gate': {},
   'test-future-list-model': {},
   'test-gio': {},
   'test-graph': {},

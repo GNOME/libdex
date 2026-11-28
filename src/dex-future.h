@@ -116,6 +116,15 @@ DEX_AVAILABLE_IN_ALL
 DexFuture       *dex_future_new_for_object       (gpointer            value) G_GNUC_WARN_UNUSED_RESULT;
 DEX_AVAILABLE_IN_ALL
 DexFuture       *dex_future_new_take_object      (gpointer            value) G_GNUC_WARN_UNUSED_RESULT;
+DEX_AVAILABLE_IN_1_3
+DexFuture       *dex_future_then_future          (DexFuture          *prerequisite,
+                                                  DexFuture          *next) G_GNUC_WARN_UNUSED_RESULT;
+DEX_AVAILABLE_IN_1_3
+DexFuture       *dex_future_catch_future         (DexFuture          *prerequisite,
+                                                  DexFuture          *next) G_GNUC_WARN_UNUSED_RESULT;
+DEX_AVAILABLE_IN_1_3
+DexFuture       *dex_future_finally_future       (DexFuture          *prerequisite,
+                                                  DexFuture          *next) G_GNUC_WARN_UNUSED_RESULT;
 DEX_AVAILABLE_IN_ALL
 DexFuture       *dex_future_then                 (DexFuture          *future,
                                                   DexFutureCallback   callback,
@@ -247,10 +256,13 @@ gpointer         dex_await_object                (DexFuture          *future,
      dex_future_set_static_name (DEX_FUTURE (G_PASTE (__f, counter)), G_STRLOC); \
      G_PASTE (__f, counter); })
 # define _DEX_FUTURE_NEW(func, ...) _DEX_FUTURE_NEW_(func, __COUNTER__, __VA_ARGS__)
+# define dex_future_then_future(...) _DEX_FUTURE_NEW(then_future, __VA_ARGS__)
 # define dex_future_then(...) _DEX_FUTURE_NEW(then, __VA_ARGS__)
 # define dex_future_then_loop(...) _DEX_FUTURE_NEW(then_loop, __VA_ARGS__)
+# define dex_future_catch_future(...) _DEX_FUTURE_NEW(catch_future, __VA_ARGS__)
 # define dex_future_catch(...) _DEX_FUTURE_NEW(catch, __VA_ARGS__)
 # define dex_future_catch_loop(...) _DEX_FUTURE_NEW(catch_loop, __VA_ARGS__)
+# define dex_future_finally_future(...) _DEX_FUTURE_NEW(finally_future, __VA_ARGS__)
 # define dex_future_finally(...) _DEX_FUTURE_NEW(finally, __VA_ARGS__)
 # define dex_future_finally_loop(...) _DEX_FUTURE_NEW(finally_loop, __VA_ARGS__)
 # define dex_future_all(...) _DEX_FUTURE_NEW(all, __VA_ARGS__)

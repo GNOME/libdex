@@ -87,6 +87,27 @@ when you actually want to consume the result.
 a caller retaining the result. Use it when you have decided that the work
 should complete even if its consumers go away.
 
+## Sequencing Futures Without a Fiber
+
+[ctor@Dex.Future.then_future], [ctor@Dex.Future.catch_future], and
+[ctor@Dex.Future.finally_future] take ownership of two futures without observing
+them. Observing the continuation activates the prerequisite:
+
+| Continuation | Observe the second future when | Otherwise |
+| --- | --- | --- |
+| `then_future` | The prerequisite resolves | Preserve its error |
+| `catch_future` | The prerequisite rejects | Preserve its value |
+| `finally_future` | The prerequisite completes | — |
+
+The continuation returns the second future's value or error. To start that work
+only after the prerequisite finishes, wrap it in [class@Dex.Deferred] and let the
+continuation be its first observer. These functions also work on threads without
+a scheduler or fiber.
+
+A `DexThreadPool` callback can return a pending future without blocking other
+jobs, including jobs submitted to the same pool. [method@Dex.ThreadPool.close]
+waits for those futures to complete.
+
 ## Choosing Where Work Runs
 
 [ctor@Dex.Deferred.new] runs a short callback on the selected scheduler. The
