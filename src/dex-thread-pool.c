@@ -21,12 +21,12 @@
 #include "config.h"
 
 #include "dex-error.h"
+#include "dex-future-private.h"
 #include "dex-thunk-private.h"
 #include "dex-object-private.h"
 #include "dex-promise.h"
 #include "dex-thread-pool.h"
 #include "dex-thread-storage-private.h"
-#include "dex-waiter-private.h"
 
 /**
  * DexThreadPool:
@@ -35,15 +35,28 @@
  * to [struct@GLib.ThreadPool].
  *
  * The threads managed by `DexThreadPool` do not contain a
- * [class@Dex.Scheduler] which means that you cannot await
- * futures or schedule [class@Dex.Block] from a worker thread.
+ * [class@Dex.Scheduler] which means that you cannot await futures.
+ *
+ * Use [ctor@Dex.Block.new] to create a block on a thread-pool
+ * thread when necessary so that you may specify a scheduler instead
+ * of using [ctor@Dex.Future.then], [ctor@Dex.Future.catch],
+ * [ctor@Dex.Future.finally] or similar.
  *
  * Threads are created up-front from [ctor@Dex.ThreadPool.new].
  *
+ * Releasing the last pool reference begins a non-blocking drain. Use
+ * [method@Dex.ThreadPool.close] to wait for shutdown to complete.
+ *
  * `DexThreadPool` primarily exists for situations where you are
  * using blocking external libraries and want to avoid calling
- * [func@Dex.thread_spawn] without any sort of queuing or bounding
+ * [func@Dex.thread_spawn] without any sort of queuing or restriction
  * on the permitted concurrency.
+ *
+ * Before 1.3, a thread-pool worker would wait for the returned
+ * [class@Dex.Future] from the worker to complete before yielding
+ * the thread back to the pool. Since 1.3, the worker becomes immediately
+ * available but [method@Dex.ThreadPool.close] with a request to drain
+ * will continue to wait for those futures to complete.
  *
  * Since: 1.2
  */
@@ -58,22 +71,35 @@ typedef enum
 
 typedef struct
 {
-  char       *thread_name;
-  DexThunk   *thunk;
-  DexPromise *promise;
-  guint       close_request : 1;
-} DexThreadPoolItem;
+  gatomicrefcount     refs;
+  GAsyncQueue        *queue;
+  DexPromise         *close_promise;
+  GMutex              mutex;
+  DexThreadPoolState  state;
+  guint               n_threads;
+  guint               active_workers;
+  guint               pending;
+} DexThreadPoolShared;
+
+typedef struct
+{
+  DexFuture            parent_instance;
+  DexThreadPoolShared *shared;
+  DexThunk            *thunk;
+  DexFuture           *result;
+  DexFuture           *completed;
+  GList                completion_link;
+} DexThreadPoolJob;
+
+typedef struct
+{
+  DexFutureClass parent_class;
+} DexThreadPoolJobClass;
 
 struct _DexThreadPool
 {
   DexObject            parent_instance;
-  guint                n_threads;
-  GThread            **threads;
-  GAsyncQueue         *queue;
-  DexPromise          *close_promise;
-  GMutex               mutex;
-  DexThreadPoolState   state;
-  guint                joined : 1;
+  DexThreadPoolShared *shared;
 };
 
 typedef struct _DexThreadPoolClass
@@ -81,117 +107,256 @@ typedef struct _DexThreadPoolClass
   DexObjectClass parent_class;
 } DexThreadPoolClass;
 
+static GType dex_thread_pool_job_get_type (void);
+
+DEX_DEFINE_FINAL_TYPE (DexThreadPoolJob, dex_thread_pool_job, DEX_TYPE_FUTURE)
 DEX_DEFINE_FINAL_TYPE (DexThreadPool, dex_thread_pool, DEX_TYPE_OBJECT)
 
 #undef DEX_TYPE_THREAD_POOL
 #define DEX_TYPE_THREAD_POOL dex_thread_pool_type
+#define DEX_TYPE_THREAD_POOL_JOB dex_thread_pool_job_type
+
+static const char stop_addr;
+
+static DexThreadPoolShared *
+dex_thread_pool_shared_ref (DexThreadPoolShared *shared)
+{
+  g_assert (shared != NULL);
+
+  g_atomic_ref_count_inc (&shared->refs);
+
+  return shared;
+}
 
 static void
-dex_thread_pool_item_free (DexThreadPoolItem *item)
+dex_thread_pool_shared_unref (DexThreadPoolShared *shared)
 {
-  if (item == NULL)
+  g_assert (shared != NULL);
+
+  if (!g_atomic_ref_count_dec (&shared->refs))
     return;
 
-  g_clear_pointer (&item->thunk, dex_thunk_unref);
+  g_assert (shared->pending == 0);
+  g_assert (shared->active_workers == 0);
+  g_assert (shared->state == DEX_THREAD_POOL_STATE_CLOSED);
 
-  dex_clear (&item->promise);
-  g_clear_pointer (&item->thread_name, g_free);
-  g_free (item);
+  dex_clear (&shared->close_promise);
+  g_clear_pointer (&shared->queue, g_async_queue_unref);
+  g_mutex_clear (&shared->mutex);
+  g_free (shared);
+}
+
+static DexPromise *
+dex_thread_pool_shared_complete_locked (DexThreadPoolShared *shared)
+{
+  g_assert (shared != NULL);
+
+  if ((shared->state == DEX_THREAD_POOL_STATE_DRAINING ||
+       shared->state == DEX_THREAD_POOL_STATE_CANCEL_QUEUED) &&
+      shared->active_workers == 0 &&
+      shared->pending == 0)
+    {
+      shared->state = DEX_THREAD_POOL_STATE_CLOSED;
+      return dex_ref (shared->close_promise);
+    }
+
+  return NULL;
+}
+
+static void
+dex_thread_pool_job_finish (DexThreadPoolJob *job,
+                            DexFuture        *completed)
+{
+  DexThreadPoolShared *shared = g_steal_pointer (&job->shared);
+
+  dex_future_complete_from (DEX_FUTURE (job), completed);
+  dex_clear (&job->result);
+  g_clear_pointer (&job->thunk, dex_thunk_unref);
+
+  if (shared != NULL)
+    {
+      DexPromise *closed;
+
+      g_mutex_lock (&shared->mutex);
+      g_assert (shared->pending > 0);
+      shared->pending--;
+      closed = dex_thread_pool_shared_complete_locked (shared);
+      g_mutex_unlock (&shared->mutex);
+
+      if (closed != NULL)
+        {
+          dex_promise_resolve_boolean (closed, TRUE);
+          dex_unref (closed);
+        }
+
+      dex_thread_pool_shared_unref (shared);
+    }
+
+  dex_unref (job);
+}
+
+static void
+dex_thread_pool_job_complete (DexThreadPoolJob *job,
+                              DexFuture        *completed)
+{
+  DexThreadStorage *storage = dex_thread_storage_get ();
+  GQueue local_queue = G_QUEUE_INIT;
+  GList *link;
+
+  g_assert (job != NULL);
+  g_assert (DEX_IS_FUTURE (completed));
+  g_assert (job->completed == NULL);
+
+  job->completed = dex_ref (completed);
+
+  if (storage->thread_pool_queue != NULL)
+    {
+      g_queue_push_tail_link (storage->thread_pool_queue, &job->completion_link);
+      return;
+    }
+
+  storage->thread_pool_queue = &local_queue;
+  g_queue_push_tail_link (&local_queue, &job->completion_link);
+
+  while ((link = g_queue_pop_head_link (&local_queue)))
+    {
+      DexThreadPoolJob *queued = link->data;
+      DexFuture *result = g_steal_pointer (&queued->completed);
+
+      dex_thread_pool_job_finish (queued, result);
+      dex_unref (result);
+    }
+
+  storage->thread_pool_queue = NULL;
+}
+
+static gboolean
+dex_thread_pool_job_propagate (DexFuture *future,
+                               DexFuture *completed)
+{
+  dex_thread_pool_job_complete ((DexThreadPoolJob *)future, completed);
+
+  return TRUE;
+}
+
+static void
+dex_thread_pool_job_class_init (DexThreadPoolJobClass *klass)
+{
+  DexFutureClass *future_class = DEX_FUTURE_CLASS (klass);
+
+  future_class->propagate = dex_thread_pool_job_propagate;
+}
+
+static void
+dex_thread_pool_job_init (DexThreadPoolJob *job)
+{
+  job->completion_link.data = job;
+}
+
+static void
+dex_thread_pool_job_reject (DexThreadPoolJob *job)
+{
+  DexFuture *rejected;
+
+  rejected = dex_future_new_reject (DEX_ERROR,
+                                    DEX_ERROR_SEMAPHORE_CLOSED,
+                                    "Thread pool is closed");
+  dex_thread_pool_job_complete (job, rejected);
+  dex_unref (rejected);
 }
 
 static gpointer
 dex_thread_pool_worker (gpointer data)
 {
-  GAsyncQueue *queue = data;
+  DexThreadPoolShared *shared = data;
+  DexPromise *closed;
 
   for (;;)
     {
-      DexThreadPoolItem *item;
-      DexFuture *future;
+      DexThreadPoolJob *job = g_async_queue_pop (shared->queue);
 
-      item = g_async_queue_pop (queue);
-      if (item == NULL)
+      if ((gpointer)job == &stop_addr)
         break;
 
-      if (item->close_request)
-        {
-          dex_thread_pool_item_free (item);
-          break;
-        }
-
-      future = dex_thunk_invoke (item->thunk);
-
-      if (future != NULL)
-        {
-          DexWaiter *waiter = dex_waiter_new (future);
-          GError *error = NULL;
-          const GValue *value;
-
-          dex_waiter_wait (waiter);
-          value = dex_future_get_value (DEX_FUTURE (waiter), &error);
-
-          if (value != NULL)
-            dex_promise_resolve (item->promise, value);
-          else
-            dex_promise_reject (item->promise, g_steal_pointer (&error));
-
-          dex_unref (waiter);
-          dex_unref (future);
-        }
-      else
-        {
-          dex_promise_resolve_boolean (item->promise, TRUE);
-        }
-
-      dex_thread_pool_item_free (item);
+      dex_ref (job);
+      if (!(job->result = dex_thunk_invoke (job->thunk)))
+        job->result = dex_future_new_true ();
+      dex_future_chain (job->result, DEX_FUTURE (job));
+      dex_unref (job);
     }
 
-  g_async_queue_unref (queue);
+  g_mutex_lock (&shared->mutex);
+  g_assert (shared->active_workers > 0);
+  shared->active_workers--;
+  closed = dex_thread_pool_shared_complete_locked (shared);
+  g_mutex_unlock (&shared->mutex);
+
+  if (closed != NULL)
+    {
+      dex_promise_resolve_boolean (closed, TRUE);
+      dex_unref (closed);
+    }
+
+  dex_thread_pool_shared_unref (shared);
 
   return NULL;
+}
+
+static DexFuture *
+dex_thread_pool_shared_close (DexThreadPoolShared       *shared,
+                              DexThreadPoolShutdownMode  mode)
+{
+  GQueue queued = G_QUEUE_INIT;
+  DexFuture *closed;
+  DexPromise *completed;
+
+  g_mutex_lock (&shared->mutex);
+
+  if (shared->state == DEX_THREAD_POOL_STATE_RUNNING)
+    {
+      shared->state = mode == DEX_THREAD_POOL_SHUTDOWN_CANCEL_QUEUED
+                    ? DEX_THREAD_POOL_STATE_CANCEL_QUEUED
+                    : DEX_THREAD_POOL_STATE_DRAINING;
+      shared->close_promise = dex_promise_new ();
+
+      if (shared->state == DEX_THREAD_POOL_STATE_CANCEL_QUEUED)
+        {
+          DexThreadPoolJob *job;
+
+          g_async_queue_lock (shared->queue);
+          while ((job = g_async_queue_try_pop_unlocked (shared->queue)))
+            g_queue_push_tail (&queued, job);
+          g_async_queue_unlock (shared->queue);
+        }
+
+      for (guint i = 0; i < shared->n_threads; i++)
+        g_async_queue_push (shared->queue, (gpointer)&stop_addr);
+    }
+
+  completed = dex_thread_pool_shared_complete_locked (shared);
+  closed = dex_ref (shared->close_promise);
+
+  g_mutex_unlock (&shared->mutex);
+
+  while (!g_queue_is_empty (&queued))
+    dex_thread_pool_job_reject (g_queue_pop_head (&queued));
+
+  if (completed != NULL)
+    {
+      dex_promise_resolve_boolean (completed, TRUE);
+      dex_unref (completed);
+    }
+
+  return closed;
 }
 
 static void
 dex_thread_pool_finalize (DexObject *object)
 {
   DexThreadPool *self = (DexThreadPool *)object;
-  guint n_threads = self->threads != NULL ? self->n_threads : 0;
 
-  g_mutex_lock (&self->mutex);
-  if (self->state == DEX_THREAD_POOL_STATE_RUNNING)
-    self->state = DEX_THREAD_POOL_STATE_DRAINING;
-  g_mutex_unlock (&self->mutex);
-
-  if (!self->joined && self->threads != NULL)
-    {
-      DexThreadPoolItem *item;
-
-      for (guint i = 0; i < n_threads; i++)
-        {
-          if (self->threads[i] == NULL)
-            continue;
-
-          item = g_new0 (DexThreadPoolItem, 1);
-          item->close_request = TRUE;
-          g_async_queue_push (self->queue, item);
-        }
-
-      for (guint i = 0; i < n_threads; i++)
-        {
-          GThread *thread = self->threads[i];
-
-          if (thread == NULL)
-            continue;
-
-          g_thread_join (thread);
-          g_thread_unref (thread);
-        }
-    }
-
-  g_clear_pointer (&self->close_promise, dex_unref);
-  g_clear_pointer (&self->queue, g_async_queue_unref);
-  g_clear_pointer (&self->threads, g_free);
-  g_mutex_clear (&self->mutex);
+  dex_unref (dex_thread_pool_shared_close (self->shared, DEX_THREAD_POOL_SHUTDOWN_DRAIN));
+  g_clear_pointer (&self->shared, dex_thread_pool_shared_unref);
 
   DEX_OBJECT_CLASS (dex_thread_pool_parent_class)->finalize (object);
 }
@@ -202,13 +367,17 @@ dex_thread_pool_class_init (DexThreadPoolClass *klass)
   DexObjectClass *object_class = DEX_OBJECT_CLASS (klass);
 
   object_class->finalize = dex_thread_pool_finalize;
+
+  g_type_ensure (dex_thread_pool_job_get_type ());
 }
 
 static void
 dex_thread_pool_init (DexThreadPool *self)
 {
-  g_mutex_init (&self->mutex);
-  self->queue = g_async_queue_new ();
+  self->shared = g_new0 (DexThreadPoolShared, 1);
+  g_atomic_ref_count_init (&self->shared->refs);
+  g_mutex_init (&self->shared->mutex);
+  self->shared->queue = g_async_queue_new ();
 }
 
 /**
@@ -225,31 +394,43 @@ DexThreadPool *
 dex_thread_pool_new (guint n_threads)
 {
   DexThreadPool *self;
-  guint n_started = 0;
+  DexThreadPoolShared *shared;
+  GThread **threads;
 
   g_return_val_if_fail (n_threads > 0, NULL);
 
   self = (DexThreadPool *)dex_object_create_instance (dex_thread_pool_type);
-  self->threads = g_new0 (GThread *, n_threads);
-  self->n_threads = n_threads;
-  self->state = DEX_THREAD_POOL_STATE_RUNNING;
+  shared = self->shared;
+  threads = g_new0 (GThread *, n_threads);
 
   for (guint i = 0; i < n_threads; i++)
     {
-      self->threads[i] = g_thread_try_new ("dex-thread-pool",
-                                           dex_thread_pool_worker,
-                                           g_async_queue_ref (self->queue),
-                                           NULL);
+      threads[i] = g_thread_try_new ("dex-thread-pool",
+                                     dex_thread_pool_worker,
+                                     dex_thread_pool_shared_ref (shared),
+                                     NULL);
 
-      if (self->threads[i] == NULL)
+      if (threads[i] == NULL)
         {
-          self->n_threads = n_started;
+          dex_thread_pool_shared_unref (shared);
+
+          dex_unref (dex_thread_pool_shared_close (shared, DEX_THREAD_POOL_SHUTDOWN_DRAIN));
+
+          for (guint j = 0; j < shared->n_threads; j++)
+            g_thread_join (g_steal_pointer (&threads[j]));
+
+          g_free (threads);
           dex_unref (self);
           return NULL;
         }
 
-      n_started++;
+      shared->n_threads++;
+      shared->active_workers++;
     }
+
+  for (guint i = 0; i < n_threads; i++)
+    g_thread_unref (threads[i]);
+  g_free (threads);
 
   return self;
 }
@@ -269,7 +450,7 @@ dex_thread_pool_get_n_threads (DexThreadPool *pool)
 {
   g_return_val_if_fail (DEX_IS_THREAD_POOL (pool), 0);
 
-  return pool->n_threads;
+  return pool->shared->n_threads;
 }
 
 /**
@@ -282,8 +463,14 @@ dex_thread_pool_get_n_threads (DexThreadPool *pool)
  *
  * Queues blocking work to run on one of the pool's reusable threads.
  *
- * Callback data is freed on the submitting thread's scheduler, or the default
- * scheduler if there is none. This may happen after the future completes.
+ * The returned future adopts the value or error of the future returned by
+ * @thread_func. Returning %NULL resolves to %TRUE. The worker can run another
+ * job as soon as @thread_func returns, without waiting for its future.
+ *
+ * Callback data remains alive until the returned result completes, even if the
+ * submission future is dropped or discarded. It is freed on the submitting
+ * thread's scheduler, or the default scheduler if there is none. Destruction
+ * may happen after the submission future completes.
  *
  * The provided @thread_name is applied to the returned future using
  * `dex_future_set_static_name()` so that tracing and debugging tools can
@@ -300,10 +487,10 @@ dex_thread_pool_submit (DexThreadPool  *pool,
                         gpointer        user_data,
                         GDestroyNotify  user_data_destroy)
 {
-  DexThreadPoolItem *item;
+  DexThreadPoolJob *job;
+  DexThreadPoolShared *shared;
   DexThreadStorage *storage;
   DexScheduler *scheduler;
-  DexPromise *promise;
 
   dex_return_error_if_fail (DEX_IS_THREAD_POOL (pool));
   dex_return_error_if_fail (thread_func != NULL);
@@ -313,92 +500,30 @@ dex_thread_pool_submit (DexThreadPool  *pool,
   else
     thread_name = "[dex-thread-pool]";
 
+  shared = pool->shared;
   storage = dex_thread_storage_peek ();
   scheduler = storage != NULL && storage->scheduler != NULL
             ? storage->scheduler : dex_scheduler_get_default ();
 
-  promise = dex_promise_new ();
-  dex_future_set_static_name (DEX_FUTURE (promise), thread_name);
+  job = (DexThreadPoolJob *)dex_object_create_instance (DEX_TYPE_THREAD_POOL_JOB);
+  job->thunk = dex_thunk_new (G_CALLBACK (thread_func), user_data, user_data_destroy, scheduler);
+  dex_future_set_static_name (DEX_FUTURE (job), thread_name);
+  dex_ref (job);
 
-  item = g_new0 (DexThreadPoolItem, 1);
-  item->thread_name = g_strdup (thread_name);
-  item->thunk = dex_thunk_new (G_CALLBACK (thread_func), user_data, user_data_destroy, scheduler);
-  item->promise = dex_ref (promise);
-
-  g_mutex_lock (&pool->mutex);
-  if (pool->state != DEX_THREAD_POOL_STATE_RUNNING)
+  g_mutex_lock (&shared->mutex);
+  if (shared->state != DEX_THREAD_POOL_STATE_RUNNING)
     {
-      g_mutex_unlock (&pool->mutex);
-      dex_promise_reject (promise,
-                          g_error_new_literal (DEX_ERROR,
-                                               DEX_ERROR_SEMAPHORE_CLOSED,
-                                               "Thread pool is closed"));
-      dex_thread_pool_item_free (item);
-      return DEX_FUTURE (promise);
+      g_mutex_unlock (&shared->mutex);
+      dex_thread_pool_job_reject (job);
+      return DEX_FUTURE (job);
     }
 
-  g_async_queue_push (pool->queue, item);
-  g_mutex_unlock (&pool->mutex);
+  job->shared = dex_thread_pool_shared_ref (shared);
+  shared->pending++;
+  g_async_queue_push (shared->queue, job);
+  g_mutex_unlock (&shared->mutex);
 
-  return DEX_FUTURE (promise);
-}
-
-static void
-dex_thread_pool_cancel_queued (DexThreadPool *pool,
-                               GPtrArray     *queued_items)
-{
-  DexThreadPoolItem *item;
-
-  while ((item = g_async_queue_try_pop (pool->queue)) != NULL)
-    {
-      g_ptr_array_add (queued_items, item);
-    }
-}
-
-static void
-dex_thread_pool_push_close_requests (DexThreadPool *pool)
-{
-  for (guint i = 0; i < pool->n_threads; i++)
-    {
-      DexThreadPoolItem *item = g_new0 (DexThreadPoolItem, 1);
-
-      item->close_request = TRUE;
-      g_async_queue_push (pool->queue, item);
-    }
-}
-
-typedef struct
-{
-  DexThreadPool *pool;
-  DexPromise    *promise;
-} DexThreadPoolCloseState;
-
-static gpointer
-dex_thread_pool_close_thread (gpointer data)
-{
-  DexThreadPoolCloseState *state = data;
-
-  dex_thread_pool_push_close_requests (state->pool);
-
-  for (guint i = 0; i < state->pool->n_threads; i++)
-    {
-      GThread *thread = state->pool->threads[i];
-
-      g_thread_join (thread);
-      g_thread_unref (thread);
-    }
-
-  g_mutex_lock (&state->pool->mutex);
-  state->pool->joined = TRUE;
-  g_mutex_unlock (&state->pool->mutex);
-
-  dex_promise_resolve_boolean (state->promise, TRUE);
-  dex_clear (&state->pool->close_promise);
-  dex_clear (&state->pool);
-  dex_clear (&state->promise);
-  g_free (state);
-
-  return NULL;
+  return DEX_FUTURE (job);
 }
 
 /**
@@ -408,75 +533,23 @@ dex_thread_pool_close_thread (gpointer data)
  *
  * Begins shutting down the pool and prevents new submissions.
  *
+ * %DEX_THREAD_POOL_SHUTDOWN_DRAIN runs all accepted callbacks.
+ * %DEX_THREAD_POOL_SHUTDOWN_CANCEL_QUEUED rejects callbacks still in the queue
+ * with %DEX_ERROR_SEMAPHORE_CLOSED. Already claimed callbacks continue in
+ * either mode.
+ *
+ * Shutdown waits for started callbacks and their returned futures to complete.
+ *
+ * The first close request determines the policy. Further calls return the same
+ * future even after shutdown completes.
+ *
  * Returns: (transfer full): a future that resolves when shutdown completes
  */
 DexFuture *
 dex_thread_pool_close (DexThreadPool             *pool,
                        DexThreadPoolShutdownMode  mode)
 {
-  gboolean spawn_close_thread = FALSE;
-  gboolean cancel_queued = FALSE;
-  DexPromise *close_promise = NULL;
-  GPtrArray *queued_items = NULL;
-
   dex_return_error_if_fail (DEX_IS_THREAD_POOL (pool));
 
-  g_mutex_lock (&pool->mutex);
-  if (pool->state == DEX_THREAD_POOL_STATE_RUNNING)
-    {
-      cancel_queued = (mode == DEX_THREAD_POOL_SHUTDOWN_CANCEL_QUEUED);
-      pool->state = cancel_queued ?
-                    DEX_THREAD_POOL_STATE_CANCEL_QUEUED :
-                    DEX_THREAD_POOL_STATE_DRAINING;
-      pool->close_promise = dex_promise_new ();
-      spawn_close_thread = TRUE;
-
-      if (cancel_queued)
-        {
-          queued_items = g_ptr_array_new ();
-          dex_thread_pool_cancel_queued (pool, queued_items);
-        }
-    }
-
-  if (pool->close_promise != NULL)
-    close_promise = dex_ref (pool->close_promise);
-  g_mutex_unlock (&pool->mutex);
-
-  if (queued_items != NULL)
-    {
-      for (guint i = 0; i < queued_items->len; i++)
-        {
-          DexThreadPoolItem *item = g_ptr_array_index (queued_items, i);
-
-          if (item->promise != NULL)
-            dex_promise_reject (item->promise,
-                                g_error_new_literal (DEX_ERROR,
-                                                     DEX_ERROR_SEMAPHORE_CLOSED,
-                                                     "Thread pool is closed"));
-          dex_thread_pool_item_free (item);
-        }
-
-      g_ptr_array_free (queued_items, TRUE);
-    }
-
-  if (close_promise == NULL)
-    {
-      DexPromise *promise = dex_promise_new ();
-
-      dex_promise_resolve_boolean (promise, TRUE);
-      return DEX_FUTURE (promise);
-    }
-
-  if (spawn_close_thread)
-    {
-      DexThreadPoolCloseState *state = g_new0 (DexThreadPoolCloseState, 1);
-
-      state->pool = dex_ref (pool);
-      state->promise = dex_ref (close_promise);
-      g_thread_unref (g_thread_new ("dex-thread-pool-close",
-                                     dex_thread_pool_close_thread,
-                                     state));
-    }
-
-  return DEX_FUTURE (close_promise);
+  return dex_thread_pool_shared_close (pool->shared, mode);
 }

@@ -44,6 +44,7 @@ typedef struct _DexThreadStorage
   DexFiberScheduler     *fiber_scheduler;
   DexCoroutineScheduler *coroutine_scheduler;
   DexFuture             *boolean_futures[2];
+  GQueue                *thread_pool_queue;
   guint                  sync_dispatch_depth;
 } DexThreadStorage;
 
