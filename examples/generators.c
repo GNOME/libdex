@@ -24,8 +24,8 @@
 
 typedef struct
 {
-  DexDeferred *job;
-  int          calls;
+  DexFuture *job;
+  int        calls;
 } Producer;
 
 static DexFuture *

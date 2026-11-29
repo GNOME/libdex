@@ -104,7 +104,7 @@ test_graph_order (void)
   DexGraphNode *b;
   DexGraphNode *c;
   DexFuture *graph;
-  DexDeferred *future;
+  DexFuture *future;
   GError *error = NULL;
   guint sequence = 0;
   guint calls = 0;
@@ -414,7 +414,7 @@ test_graph_deep_chain (void)
 
           for (guint i = 0; i < n_nodes; i++)
             {
-              DexDeferred *future;
+              DexFuture *future;
               DexGraphNode *node;
 
               operations[i] = (Operation) { &sequence, &calls, i, i == failures[failure] };
@@ -496,7 +496,7 @@ test_graph_dag_combination (guint        edges,
   for (guint i = 0; i < 4; i++)
     {
       guint index = reverse ? 3 - i : i;
-      DexDeferred *future;
+      DexFuture *future;
 
       operations[index].promise = dex_promise_new ();
       future = dex_deferred_new (NULL, run_pending_operation, &operations[index], NULL);
@@ -633,7 +633,7 @@ test_graph_pending_fan_in (void)
       DexGraphBuilder *builder = dex_graph_builder_new (NULL);
       DexPromise **promises = g_new (DexPromise *, n_dependencies);
       DexGraphNode *target;
-      DexDeferred *future;
+      DexFuture *future;
       DexFuture *graph;
       GError *error = NULL;
       guint calls = 0;
@@ -692,7 +692,7 @@ test_graph_wide_rejection (void)
   DexGraphBuilder *builder = dex_graph_builder_new (NULL);
   DexGraphNode *root;
   DexGraphNode *leaf;
-  DexDeferred *future;
+  DexFuture *future;
   DexFuture *graph;
   GError *error = NULL;
   guint sequence = 0;
@@ -774,7 +774,7 @@ test_graph_lifetime (void)
       for (guint i = 0; i < G_N_ELEMENTS (operations); i++)
         {
           DexGraphNode *node;
-          DexDeferred *future;
+          DexFuture *future;
 
           future = dex_deferred_new (NULL, run_tracked_operation,
                                      &operations[i], destroy_tracked_operation);
@@ -854,7 +854,7 @@ test_graph_cycle_variants (void)
 
       for (guint i = 0; i < G_N_ELEMENTS (nodes); i++)
         {
-          DexDeferred *future;
+          DexFuture *future;
 
           future = dex_deferred_new (NULL, run_tracked_operation,
                                      &operations[i], destroy_tracked_operation);
@@ -939,7 +939,7 @@ test_graph_schedulers (void)
               for (guint i = 0; i < 2; i++)
                 {
                   DexScheduler *scheduler;
-                  DexDeferred *future;
+                  DexFuture *future;
 
                   operations[i].main_thread = g_thread_self ();
                   operations[i].on_main_thread = i == worker;
@@ -981,8 +981,8 @@ test_graph_shared_operation (void)
     {
       DexGraphBuilder *builder = dex_graph_builder_new (NULL);
       TrackedOperation operations[2] = { 0 };
-      DexDeferred *shared;
-      DexDeferred *future;
+      DexFuture *shared;
+      DexFuture *future;
       DexGraphNode *a;
       DexGraphNode *b;
       DexGraphNode *c;
@@ -1027,7 +1027,7 @@ test_graph_discard (void)
       TrackedOperation dependent = { 0 };
       DexGraphNode *a;
       DexGraphNode *b;
-      DexDeferred *future;
+      DexFuture *future;
       DexFuture *graph;
       GError *error = NULL;
       GCancellable *cancellable;
@@ -1075,7 +1075,7 @@ test_graph_nested (void)
       DexGraphBuilder *outer = dex_graph_builder_new (NULL);
       DexGraphNode *a;
       DexGraphNode *b;
-      DexDeferred *future;
+      DexFuture *future;
       DexFuture *graph;
       GError *error = NULL;
       guint sequence = 0;
@@ -1280,7 +1280,7 @@ test_graph_concurrent_completions (void)
           TrackedOperation branches[8] = { 0 };
           TrackedOperation join = { 0 };
           DexGraphNode *target;
-          DexDeferred *future;
+          DexFuture *future;
           DexFuture *graph;
           GError *error = NULL;
           int completed = 0;
@@ -1374,7 +1374,7 @@ test_graph_discard_race (void)
           ThreadDiscard discard = { &gate, NULL };
           DexGraphNode *a;
           DexGraphNode *b;
-          DexDeferred *future;
+          DexFuture *future;
           DexFuture *graph;
           DexFuture *survivor = NULL;
           GThread *resolver;
@@ -1444,7 +1444,7 @@ test_graph_discard_queued (void)
       ThreadCompletion completion = { &gate, root, reject };
       DexGraphNode *a;
       DexGraphNode *b;
-      DexDeferred *future;
+      DexFuture *future;
       DexFuture *graph;
       GThread *resolver;
       GError *error = NULL;
@@ -1499,7 +1499,7 @@ test_graph_shared_across_graphs (void)
         {
           PendingOperation operation = { dex_promise_new_cancellable (), 0, 0 };
           TrackedOperation dependents[2] = { 0 };
-          DexDeferred *shared;
+          DexFuture *shared;
           DexFuture *graphs[2];
           DexFuture *external = NULL;
           GError *error = NULL;
@@ -1515,7 +1515,7 @@ test_graph_shared_across_graphs (void)
               DexGraphBuilder *builder = dex_graph_builder_new (NULL);
               DexGraphNode *root;
               DexGraphNode *dependent;
-              DexDeferred *future;
+              DexFuture *future;
 
               root = dex_graph_builder_add (builder, dex_ref (DEX_FUTURE (shared)));
               future = dex_deferred_new (NULL, run_tracked_operation,

@@ -660,10 +660,10 @@ test_future_set_deferred (void)
       for (guint deferred_first = 0; deferred_first < 2; deferred_first++)
         {
           DeferredRaceState state = { 0 };
-          DexDeferred *deferred = dex_deferred_new (NULL,
-                                                    deferred_race_cb,
-                                                    &state,
-                                                    deferred_race_destroy);
+          DexFuture *deferred = dex_deferred_new (NULL,
+                                                  deferred_race_cb,
+                                                  &state,
+                                                  deferred_race_destroy);
           DexPromise *flushed = dex_promise_new ();
           DexPromise *eager = dex_promise_new_cancellable ();
           DexFuture *inputs[3];

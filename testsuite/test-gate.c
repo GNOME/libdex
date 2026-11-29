@@ -300,7 +300,7 @@ parent_work (gpointer data)
   PoolState *state = data;
   DexFuture *children[3];
   DexFuture *gate;
-  DexDeferred *next;
+  DexFuture *next;
 
   g_assert_null (dex_scheduler_get_thread_default ());
 

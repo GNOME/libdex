@@ -100,10 +100,10 @@ test_task_group_cancel_deferred (void)
 {
   DeferredCancelState state = { 0 };
   DexTaskGroup *group = dex_task_group_new (DEX_TASK_GROUP_FLAGS_NONE);
-  DexDeferred *deferred = dex_deferred_new (NULL,
-                                            deferred_cancel_callback,
-                                            &state,
-                                            deferred_cancel_destroy);
+  DexFuture *deferred = dex_deferred_new (NULL,
+                                          deferred_cancel_callback,
+                                          &state,
+                                          deferred_cancel_destroy);
   GError *error = NULL;
 
   g_assert_true (dex_task_group_add (group, dex_ref (DEX_FUTURE (deferred))));

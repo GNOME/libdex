@@ -225,7 +225,7 @@ test_unused_deferred (void)
   for (guint kind = 0; kind < 5; kind++)
     {
       State state = { .expected_thread = g_thread_self () };
-      DexDeferred *deferred;
+      DexFuture *deferred;
 
       switch (kind)
         {

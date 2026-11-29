@@ -89,7 +89,7 @@ pass_through (DexFuture *completed,
 static DexFuture *
 await_deferred (gpointer data)
 {
-  DexDeferred *deferred = data;
+  DexFuture *deferred = data;
   GError *error = NULL;
   int value;
 
@@ -130,7 +130,7 @@ static void
 test_deferred_kinds (void)
 {
   DexThreadPool *pool = dex_thread_pool_new (1);
-  DexDeferred *deferred[5];
+  DexFuture *deferred[5];
   int calls = 0;
   int destroyed = 0;
 
@@ -197,7 +197,7 @@ test_deferred_closed_thread_pool (void)
 {
   DexThreadPool *pool = dex_thread_pool_new (1);
   DexFuture *closed;
-  DexDeferred *deferred;
+  DexFuture *deferred;
   DexFuture *future;
   GError *error = NULL;
   int calls = 0;
@@ -226,7 +226,7 @@ test_deferred_closed_thread_pool (void)
 static void
 test_deferred_no_result (void)
 {
-  DexDeferred *deferred = dex_deferred_new (NULL, return_null, NULL, NULL);
+  DexFuture *deferred = dex_deferred_new (NULL, return_null, NULL, NULL);
   DexFuture *future;
   GError *error = NULL;
 
@@ -246,7 +246,7 @@ static DexFuture *
 native_observer (gpointer data)
 {
   DexThreadStorage *storage = NULL;
-  DexDeferred *deferred;
+  DexFuture *deferred;
 
   g_assert_null (dex_thread_storage_peek ());
 
@@ -369,7 +369,7 @@ test_deferred_cancel_running_thread (void)
   DexPromise *started = dex_promise_new ();
   DexPromise *release = dex_promise_new ();
   DexPromise *destroyed = dex_promise_new ();
-  DexDeferred *deferred;
+  DexFuture *deferred;
 
   deferred = dex_deferred_new_thread ("deferred-cancel",
                                       thread_wait_for_release,
@@ -413,7 +413,7 @@ test_deferred_thread_pool_lifetime (void)
       DexPromise *started = dex_promise_new ();
       DexPromise *release = dex_promise_new ();
       DexPromise *destroyed = dex_promise_new ();
-      DexDeferred *deferred;
+      DexFuture *deferred;
       DexFuture *observer;
       DexWeakRef pool_wr;
       gint64 deadline;
@@ -465,7 +465,7 @@ static void
 test_deferred_unused_cleanup (void)
 {
   DexThreadPool *pool = dex_thread_pool_new (1);
-  DexDeferred *deferred[5];
+  DexFuture *deferred[5];
   int calls = 0;
   int destroyed = 0;
 
@@ -493,8 +493,8 @@ test_deferred_await (void)
 {
   int calls = 0;
   int destroyed = 0;
-  DexDeferred *deferred = dex_deferred_new (NULL, return_value,
-                                            state_new (&calls, &destroyed), state_free);
+  DexFuture *deferred = dex_deferred_new (NULL, return_value,
+                                          state_new (&calls, &destroyed), state_free);
   DexFuture *fiber;
   const GValue *value;
   GError *error = NULL;
@@ -521,10 +521,10 @@ static void
 test_deferred_delayed_result (void)
 {
   DexPromise *promise = dex_promise_new ();
-  DexDeferred *deferred = dex_deferred_new (NULL,
-                                            return_promise,
-                                            dex_ref (promise),
-                                            dex_unref);
+  DexFuture *deferred = dex_deferred_new (NULL,
+                                          return_promise,
+                                          dex_ref (promise),
+                                          dex_unref);
   DexPromise *dependent = dex_promise_new ();
   GError *error = NULL;
 
@@ -550,8 +550,8 @@ test_deferred_delayed_result (void)
 
 typedef struct
 {
-  DexDeferred *deferred;
-  DexFuture   *dependent;
+  DexFuture *deferred;
+  DexFuture *dependent;
 } DiscardState;
 
 static gpointer
@@ -572,8 +572,8 @@ test_deferred_concurrent_observers (void)
 
   for (guint i = 0; i < 100; i++)
     {
-      DexDeferred *deferred = dex_deferred_new (NULL, return_value,
-                                                state_new (&calls, &destroyed), state_free);
+      DexFuture *deferred = dex_deferred_new (NULL, return_value,
+                                              state_new (&calls, &destroyed), state_free);
       DexPromise *first = dex_promise_new ();
       DexPromise *second = dex_promise_new ();
       DiscardState first_state = { deferred, DEX_FUTURE (first) };
@@ -610,8 +610,8 @@ test_deferred_discard_before_callback (void)
 {
   int calls = 0;
   int destroyed = 0;
-  DexDeferred *deferred = dex_deferred_new (NULL, return_value,
-                                            state_new (&calls, &destroyed), state_free);
+  DexFuture *deferred = dex_deferred_new (NULL, return_value,
+                                          state_new (&calls, &destroyed), state_free);
   DexPromise *dependent = dex_promise_new ();
   DexPromise *late = dex_promise_new ();
   GError *error = NULL;
@@ -638,10 +638,10 @@ static void
 test_deferred_discard_after_callback (void)
 {
   DexPromise *promise = dex_promise_new_cancellable ();
-  DexDeferred *deferred = dex_deferred_new (NULL,
-                                            return_promise,
-                                            dex_ref (promise),
-                                            dex_unref);
+  DexFuture *deferred = dex_deferred_new (NULL,
+                                          return_promise,
+                                          dex_ref (promise),
+                                          dex_unref);
   DexPromise *dependent = dex_promise_new ();
   gint64 deadline = g_get_monotonic_time () + 5 * G_USEC_PER_SEC;
 
@@ -666,10 +666,10 @@ test_deferred_concurrent_discard (void)
 {
   for (guint i = 0; i < 200; i++)
     {
-      DexDeferred *deferred = dex_deferred_new (NULL,
-                                                return_promise,
-                                                dex_future_new_for_int (42),
-                                                dex_unref);
+      DexFuture *deferred = dex_deferred_new (NULL,
+                                              return_promise,
+                                              dex_future_new_for_int (42),
+                                              dex_unref);
       DexPromise *dependent = dex_promise_new ();
       DiscardState state = { deferred, DEX_FUTURE (dependent) };
       GThread *thread;

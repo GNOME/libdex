@@ -737,7 +737,7 @@ test_owned_values (void)
   int fd;
   int pipes[2];
   int calls = 0;
-  DexDeferred *deferred = dex_deferred_new (NULL, optional_work, &calls, NULL);
+  DexFuture *deferred = dex_deferred_new (NULL, optional_work, &calls, NULL);
 
   state.item = dex_future_new_for_object (object);
   g_assert_true (dex_generator_await_next_object (generator, &out, NULL));
@@ -979,11 +979,11 @@ test_active_close (void)
 
 typedef struct
 {
-  GObject     *object;
-  DexDeferred *deferred;
-  GVariant    *variant;
-  GBytes      *bytes;
-  int          fd;
+  GObject   *object;
+  DexFuture *deferred;
+  GVariant  *variant;
+  GBytes    *bytes;
+  int        fd;
 } YieldState;
 
 static DexFuture *

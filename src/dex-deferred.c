@@ -178,7 +178,7 @@ dex_deferred_init (DexDeferred *self)
 {
 }
 
-static DexDeferred *
+static DexFuture *
 dex_deferred_new_with_state (DexDeferredState *state)
 {
   DexDeferred *self;
@@ -186,7 +186,7 @@ dex_deferred_new_with_state (DexDeferredState *state)
   self = (DexDeferred *)dex_object_create_instance (dex_deferred_get_type ());
   self->state = state;
 
-  return self;
+  return DEX_FUTURE (self);
 }
 
 static DexScheduler *
@@ -216,11 +216,11 @@ dex_deferred_ref_scheduler (DexScheduler *scheduler)
  * If @scheduler is %NULL and the current thread has no scheduler, the process
  * default scheduler is captured instead.
  *
- * Returns: (transfer full): a new deferred
+ * Returns: (transfer full) (type DexDeferred): a new deferred
  *
  * Since: 1.3
  */
-DexDeferred *
+DexFuture *
 dex_deferred_new (DexScheduler    *scheduler,
                   DexDeferredFunc  func,
                   gpointer         user_data,
@@ -258,11 +258,11 @@ dex_deferred_new (DexScheduler    *scheduler,
  * If @scheduler is %NULL and the current thread has no scheduler, the process
  * default scheduler is captured instead.
  *
- * Returns: (transfer full): a new deferred
+ * Returns: (transfer full) (type DexDeferred): a new deferred
  *
  * Since: 1.3
  */
-DexDeferred *
+DexFuture *
 dex_deferred_new_fiber (DexScheduler   *scheduler,
                         gsize           stack_size,
                         DexFiberFunc    func,
@@ -300,11 +300,11 @@ dex_deferred_new_fiber (DexScheduler   *scheduler,
  * If @scheduler is %NULL and the current thread has no scheduler, the process
  * default scheduler is captured instead.
  *
- * Returns: (transfer full): a new deferred
+ * Returns: (transfer full) (type DexDeferred): a new deferred
  *
  * Since: 1.3
  */
-DexDeferred *
+DexFuture *
 dex_deferred_new_coroutine (DexScheduler     *scheduler,
                             DexCoroutineFunc  func,
                             gpointer          user_data,
@@ -341,11 +341,11 @@ dex_deferred_new_coroutine (DexScheduler     *scheduler,
  * Once the thread starts, discarding the deferred does not stop the work.
  * Its callback data remains valid until the work completes.
  *
- * Returns: (transfer full): a new deferred
+ * Returns: (transfer full) (type DexDeferred): a new deferred
  *
  * Since: 1.3
  */
-DexDeferred *
+DexFuture *
 dex_deferred_new_thread (const char     *thread_name,
                          DexThreadFunc   func,
                          gpointer        user_data,
@@ -379,11 +379,11 @@ dex_deferred_new_thread (const char     *thread_name,
  * The deferred retains @pool until the submitted work completes, even if
  * the deferred is discarded after submission.
  *
- * Returns: (transfer full): a new deferred
+ * Returns: (transfer full) (type DexDeferred): a new deferred
  *
  * Since: 1.3
  */
-DexDeferred *
+DexFuture *
 dex_deferred_new_on_thread_pool (DexThreadPool  *pool,
                                  const char     *name,
                                  DexThreadFunc   func,

@@ -72,7 +72,7 @@ test_channel_deferred (void)
         {
           DeferredState state = { dex_promise_new (), dex_promise_new (), 0, 0 };
           DexChannel *channel = dex_channel_new (0);
-          DexDeferred *deferred;
+          DexFuture *deferred;
           DexFuture *receive = NULL;
           DexFuture *send;
           GError *error = NULL;
@@ -139,11 +139,11 @@ test_channel_deferred_discard (void)
 {
   DeferredState state = { dex_promise_new (), dex_promise_new (), 0, 0 };
   DexChannel *channel = dex_channel_new (0);
-  DexDeferred *deferred = dex_deferred_new (NULL,
-                                            channel_deferred_cb,
-                                            &state,
-                                            channel_deferred_destroy);
-  DexFuture *send = dex_channel_send (channel, DEX_FUTURE (deferred));
+  DexFuture *deferred = dex_deferred_new (NULL,
+                                          channel_deferred_cb,
+                                          &state,
+                                          channel_deferred_destroy);
+  DexFuture *send = dex_channel_send (channel, deferred);
   DexFuture *receive = dex_channel_receive (channel);
 
   dex_clear (&receive);

@@ -51,34 +51,35 @@ typedef struct _DexDeferred DexDeferred;
 typedef DexFuture *(*DexDeferredFunc) (gpointer user_data);
 
 DEX_AVAILABLE_IN_1_3
-GType        dex_deferred_get_type           (void);
+GType      dex_deferred_get_type           (void);
 DEX_AVAILABLE_IN_1_3
-DexDeferred *dex_deferred_new                (DexScheduler     *scheduler,
-                                              DexDeferredFunc   func,
-                                              gpointer          user_data,
-                                              GDestroyNotify    destroy) G_GNUC_WARN_UNUSED_RESULT;
+DexFuture *dex_deferred_new                (DexScheduler     *scheduler,
+                                            DexDeferredFunc   func,
+                                            gpointer          user_data,
+                                            GDestroyNotify    destroy) G_GNUC_WARN_UNUSED_RESULT;
 DEX_AVAILABLE_IN_1_3
-DexDeferred *dex_deferred_new_fiber          (DexScheduler     *scheduler,
-                                              gsize             stack_size,
-                                              DexFiberFunc      func,
-                                              gpointer          user_data,
-                                              GDestroyNotify    destroy) G_GNUC_WARN_UNUSED_RESULT;
+DexFuture *dex_deferred_new_fiber          (DexScheduler     *scheduler,
+                                            gsize             stack_size,
+                                            DexFiberFunc      func,
+                                            gpointer          user_data,
+                                            GDestroyNotify    destroy) G_GNUC_WARN_UNUSED_RESULT;
 DEX_AVAILABLE_IN_1_3
-DexDeferred *dex_deferred_new_coroutine      (DexScheduler     *scheduler,
-                                              DexCoroutineFunc  func,
-                                              gpointer          user_data,
-                                              GDestroyNotify    destroy) G_GNUC_WARN_UNUSED_RESULT;
+DexFuture *dex_deferred_new_coroutine      (DexScheduler     *scheduler,
+                                            DexCoroutineFunc  func,
+                                            gpointer          user_data,
+                                            GDestroyNotify    destroy) G_GNUC_WARN_UNUSED_RESULT;
 DEX_AVAILABLE_IN_1_3
-DexDeferred *dex_deferred_new_thread         (const char       *thread_name,
-                                              DexThreadFunc     func,
-                                              gpointer          user_data,
-                                              GDestroyNotify    destroy) G_GNUC_WARN_UNUSED_RESULT;
+DexFuture *dex_deferred_new_thread         (const char       *thread_name,
+                                            DexThreadFunc     func,
+                                            gpointer          user_data,
+                                            GDestroyNotify    destroy) G_GNUC_WARN_UNUSED_RESULT;
 DEX_AVAILABLE_IN_1_3
-DexDeferred *dex_deferred_new_on_thread_pool (DexThreadPool    *pool,
-                                              const char       *name,
-                                              DexThreadFunc     func,
-                                              gpointer          user_data,
-                                              GDestroyNotify    destroy) G_GNUC_WARN_UNUSED_RESULT;
+DexFuture *dex_deferred_new_on_thread_pool (DexThreadPool    *pool,
+                                            const char       *name,
+                                            DexThreadFunc     func,
+                                            gpointer          user_data,
+                                            GDestroyNotify    destroy) G_GNUC_WARN_UNUSED_RESULT;
+
 G_DEFINE_AUTOPTR_CLEANUP_FUNC (DexDeferred, dex_unref)
 
 G_END_DECLS
