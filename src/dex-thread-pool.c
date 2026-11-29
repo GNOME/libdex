@@ -24,6 +24,7 @@
 #include "dex-future-private.h"
 #include "dex-thunk-private.h"
 #include "dex-object-private.h"
+#include "dex-profiler.h"
 #include "dex-promise.h"
 #include "dex-thread-pool.h"
 #include "dex-thread-storage-private.h"
@@ -279,7 +280,11 @@ dex_thread_pool_worker (gpointer data)
         break;
 
       dex_ref (job);
-      if (!(job->result = dex_thunk_invoke (job->thunk)))
+      DEX_PROFILER_BEGIN_MARK;
+      job->result = dex_thunk_invoke (job->thunk);
+      DEX_PROFILER_END_MARK ("DexThreadPoolJob.run",
+                             dex_future_get_name (DEX_FUTURE (job)));
+      if (job->result == NULL)
         job->result = dex_future_new_true ();
       dex_future_chain (job->result, DEX_FUTURE (job));
       dex_unref (job);
