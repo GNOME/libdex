@@ -2,21 +2,61 @@ Title: Terminology
 
 # Futures
 
-A future is a container that will eventually contain a result or an error.
+A future represents a value or error that may become available later.
 
 Programmers often use the words "future" and "promise" interchangeably.
-Libdex tries, when possible, to follow the academic nomenclature for futures.
-That is to say that a future is the interface and promise is a type of future.
+In Libdex, [class@Dex.Future] is the common abstraction, and a
+[class@Dex.Promise] is one type of future.
 
-Futures exist in one of three states.
-The first state is [enum@Dex.FutureStatus.pending].
-A future exists in this state until it has either rejected or resolved.
+A future has one of three states:
 
-The second state is [enum@Dex.FutureStatus.resolved].
-A future reaches this state when it has successfully obtained a value.
+- [enum@Dex.FutureStatus.pending] means its outcome is not available yet.
+- [enum@Dex.FutureStatus.resolved] means it completed successfully with a value.
+- [enum@Dex.FutureStatus.rejected] means it completed with a
+  [struct@GLib.Error].
 
-The last third state is [enum@Dex.FutureStatus.rejected].
-If there was a failure to obtain a value a future will be in this state and contain a [struct@GLib.Error] representing such failure.
+**Completed** means either resolved or rejected. A future's outcome does not
+change after completion.
+
+## Observation and Activation
+
+To **observe** a future is to express interest in its outcome. Awaiting it,
+attaching a `then`, `catch`, or `finally` block, and adding it to a future set
+all observe it. Taking a reference or querying its status does not. Observation
+is separate from completion: an observed future may still be pending.
+
+**Awaiting** observes a future and, if it is pending, suspends the current fiber
+until it completes. Calling [method@Dex.Future.get_value] only reads an outcome that is
+already available; it does not wait or observe.
+
+**Activation** is the start of work prepared by a lazy future. Creating a
+[class@Dex.Deferred] prepares work without starting it. Its first observation
+activates it, and later observers share the same operation. Other futures may
+start work when they are created or submitted, before anyone observes them.
+
+For example, calling [ctor@Dex.Future.then] observes its input immediately,
+even if nobody observes the returned block. Creating a
+[ctor@Dex.Future.then_future] continuation observes neither input yet;
+observing the continuation activates its prerequisite, and it observes the
+second future only after the prerequisite resolves. The corresponding
+`catch_future` and `finally_future` constructors follow the same lazy pattern
+for rejection and completion. See [Deferred Work](deferred.html) for the full
+observation rules.
+
+## Dependencies and Work
+
+A **prerequisite** is a future whose outcome another operation needs first.
+That waiting operation is its **dependent**. For example, in
+`dex_future_then (prerequisite, ...)`, the returned block depends on
+`prerequisite`. In a dependency graph, the graph observes a dependent operation
+only after its prerequisites resolve. See [Dependency Graphs](graphs.html) for
+ordering and failure behavior.
+
+**Creation** makes a future available to pass around. **Submission** queues
+work to run, as with [method@Dex.ThreadPool.submit]. These are distinct from
+observation: [ctor@Dex.Deferred.new_on_thread_pool] creates a future now but
+submits its work only when observed. The chosen scheduler or pool determines
+where work runs; observing from another thread does not move it.
 
 # Promises and More
 
@@ -32,7 +72,7 @@ dex_promise_resolve_boolean (good, TRUE);
 
 /* reject with error */
 DexPromise *bad = dex_promise_new ();
-dex_promise_reject (good,
+dex_promise_reject (bad,
                     g_error_new (G_IO_ERROR,
                                  G_IO_ERROR_FAILED,
                                  "Failed"));
@@ -62,15 +102,18 @@ The block itself is also a future meaning that you can chain these blocks togeth
 The first type of block is a "then" block which is created using [ctor@Dex.Future.then].
 These blocks will only be run if the dependent future resolves with a value.
 Otherwise, the rejection of the dependent future is propagated to the block.
+This example expects an integer result and returns a future for the next integer.
 
 ```c
 static DexFuture *
 further_processing (DexFuture *future,
                     gpointer   user_data)
 {
-  const GValue *result = dex_promise_get_value (future, NULL);
+  const GValue *value = dex_future_get_value (future, NULL);
 
-  return dex_ref (future);
+  g_assert (G_VALUE_HOLDS_INT (value));
+
+  return dex_future_new_for_int (g_value_get_int (value) + 1);
 }
 ```
 
@@ -114,12 +157,17 @@ This is an extremely useful construct because it allows you to do work concurren
 
 For example, you could make a request to a database, cache server, and a timeout and process the first that completes.
 
-There are multiple types of future sets based on the type of problem you want to solve.
+Choose a set by which completion should decide its outcome:
 
-[ctor@Dex.Future.all] can be used to resolve when all dependent futures have resolved, otherwise it will reject with error once they are complete.
-If you want to reject as soon as the first item rejects, [ctor@Dex.Future.all_race] will get you that behavior.
+| Constructor | Completion and result |
+| --- | --- |
+| [ctor@Dex.Future.all] | Waits for every input; resolves to `TRUE` if all resolve, or rejects if any rejected. |
+| [ctor@Dex.Future.all_race] | Resolves to `TRUE` when all resolve, or rejects as soon as one rejects. |
+| [ctor@Dex.Future.any] | Resolves with the first successful result; rejects if every input rejects. |
+| [ctor@Dex.Future.first] | Completes with the first input to resolve or reject. |
 
-Other useful [class@Dex.FutureSet] constructors include [ctor@Dex.Future.any] and [ctor@Dex.Future.first].
+Creating a set observes its inputs. A racing set may skip an unobserved lazy
+input if another input has already determined the result.
 
 ```c
 /* Either timeout or propagate result of cache/db query */
@@ -236,8 +284,9 @@ See [Coroutines](coroutines.html) for practical guidance.
 
 Futures within your application will inevitably depend on other futures.
 
-If all of the futures depending on a future have been released, the dependent future will have the opportunity to cancel itself.
-This allows for cascading cancellation so that unnecessary work may be elided.
+If all observers of a future are discarded, it has an opportunity to cancel
+itself. This can propagate through a chain of dependent futures. Merely keeping
+a reference does not count as observing a deferred future.
 
 You can use [method@Dex.Future.disown] to ensure that a future will continue to be run even if the dependent futures are released.
 
