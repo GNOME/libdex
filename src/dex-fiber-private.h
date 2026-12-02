@@ -71,10 +71,13 @@ struct _DexFiber
 
 #ifdef HAVE_SYSPROF
   /* Entry time for the legacy fiber mark, and registration time for wall time. */
-  gint64 begin_time;
-  gint64 registration_time;
-  gint64 runnable_begin_time;
-  guint  profiler_id;
+  gint64      begin_time;
+  gint64      registration_time;
+  gint64      runnable_begin_time;
+  guint       profiler_id;
+  const char *profiler_name;
+  char       *profiler_run_label;
+  char       *profiler_runnable_label;
 #endif
 
   /* The assigned stack */

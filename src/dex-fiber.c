@@ -105,27 +105,44 @@ dex_fiber_mark_state (DexFiber *fiber,
                       gint64    end_time,
                       gboolean  running)
 {
-  const char *name;
-  char *label;
+  const char *label;
 
   if (begin_time <= 0 || end_time <= begin_time || !DEX_PROFILER_ACTIVE)
     return;
 
   /* Runnable transitions can happen while the future's lock is held. */
-  name = running ? dex_future_get_name (DEX_FUTURE (fiber)) : NULL;
-#ifdef __linux__
-  if (running)
-    label = g_strdup_printf ("tid=%ld;%s [%p#%u]", syscall (SYS_gettid),
-                             name != NULL ? name : "fiber", fiber, fiber->profiler_id);
+  if (!running)
+    {
+      if (fiber->profiler_runnable_label == NULL)
+        fiber->profiler_runnable_label = g_strdup_printf ("fiber [%p#%u]",
+                                                          fiber, fiber->profiler_id);
+
+      label = fiber->profiler_runnable_label;
+    }
   else
-    label = g_strdup_printf ("fiber [%p#%u]", fiber, fiber->profiler_id);
+    {
+      const char *name = dex_future_get_name (DEX_FUTURE (fiber));
+
+      if (fiber->profiler_run_label == NULL || name != fiber->profiler_name)
+        {
+          g_free (fiber->profiler_run_label);
+#ifdef __linux__
+          fiber->profiler_run_label = g_strdup_printf ("tid=%ld;%s [%p#%u]", syscall (SYS_gettid),
+                                                       name != NULL ? name : "fiber", fiber, fiber->profiler_id);
 #else
-  label = g_strdup_printf ("%s [%p#%u]", name != NULL ? name : "fiber",
-                           fiber, fiber->profiler_id);
+          fiber->profiler_run_label = g_strdup_printf ("%s [%p#%u]", name != NULL ? name : "fiber",
+                                                       fiber, fiber->profiler_id);
 #endif
+          fiber->profiler_name = name;
+        }
+
+      label = fiber->profiler_run_label;
+    }
+
   sysprof_collector_mark (begin_time, end_time - begin_time,
-                          "libdex.fibers", running ? "fiber.run" : "fiber.runnable", label);
-  g_free (label);
+                          "libdex.fibers",
+                          running ? "fiber.run" : "fiber.runnable",
+                          label);
 }
 #endif
 
@@ -272,6 +289,10 @@ dex_fiber_finalize (DexObject *object)
 
   g_clear_pointer (&fiber->thunk, dex_thunk_unref);
   dex_fiber_context_clear (&fiber->context);
+#ifdef HAVE_SYSPROF
+  g_free (fiber->profiler_run_label);
+  g_free (fiber->profiler_runnable_label);
+#endif
 
   DEX_OBJECT_CLASS (dex_fiber_parent_class)->finalize (object);
 }
