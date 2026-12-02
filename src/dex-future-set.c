@@ -119,7 +119,8 @@ dex_future_set_propagate (DexFuture *future,
     {
       do_discard = TRUE;
 
-      if (resolved != NULL)
+      if (resolved != NULL &&
+          (future_set->flags != DEX_FUTURE_SET_FLAGS_NONE || future_set->n_rejected == 0))
         {
           if (future_set->flags & DEX_FUTURE_SET_FLAGS_PROPAGATE_RESOLVE)
             dex_future_complete (future, resolved, NULL);
