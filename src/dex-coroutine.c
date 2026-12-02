@@ -19,12 +19,18 @@
 
 #include "config.h"
 
+#ifdef __linux__
+# include <sys/syscall.h>
+# include <unistd.h>
+#endif
+
 #include "dex-coroutine.h"
 #include "dex-thunk-private.h"
 #include "dex-coroutine-private.h"
 #include "dex-error.h"
 #include "dex-future-private.h"
 #include "dex-compat-private.h"
+#include "dex-profiler.h"
 #include "dex-thread-storage-private.h"
 
 /**
@@ -86,7 +92,67 @@ struct _DexCoroutine
   guint                  exited : 1;
   guint                  released : 1;
   guint                  awaiting_final : 1;
+#ifdef HAVE_SYSPROF
+  gint64                 begin_time;
+  gint64                 registration_time;
+  gint64                 runnable_begin_time;
+  guint                  profiler_id;
+  const char            *profiler_name;
+  char                  *profiler_run_label;
+  char                  *profiler_runnable_label;
+#endif
 };
+
+#ifdef HAVE_SYSPROF
+static gint next_coroutine_profiler_id;
+
+static void
+dex_coroutine_mark_state (DexCoroutine *coroutine,
+                          gint64        begin_time,
+                          gint64        end_time,
+                          const char   *state)
+{
+  const char *label;
+  gboolean runnable;
+
+  if (begin_time <= 0 || end_time <= begin_time || !DEX_PROFILER_ACTIVE)
+    return;
+
+  /* Runnable transitions can happen while the future's lock is held. */
+  runnable = g_str_equal (state, "coro.runnable");
+  if (runnable)
+    {
+      if (coroutine->profiler_runnable_label == NULL)
+        coroutine->profiler_runnable_label = g_strdup_printf ("coro [%p#%u]",
+                                                              coroutine, coroutine->profiler_id);
+
+      label = coroutine->profiler_runnable_label;
+    }
+  else
+    {
+      const char *name = dex_future_get_name (DEX_FUTURE (coroutine));
+
+      if (coroutine->profiler_run_label == NULL || name != coroutine->profiler_name)
+        {
+          g_free (coroutine->profiler_run_label);
+#ifdef __linux__
+          coroutine->profiler_run_label = g_strdup_printf ("tid=%ld;%s [%p#%u]", syscall (SYS_gettid),
+                                                           name != NULL ? name : "coro", coroutine, coroutine->profiler_id);
+#else
+          coroutine->profiler_run_label = g_strdup_printf ("%s [%p#%u]", name != NULL ? name : "coro",
+                                                           coroutine, coroutine->profiler_id);
+#endif
+
+          coroutine->profiler_name = name;
+        }
+
+      label = coroutine->profiler_run_label;
+    }
+
+  sysprof_collector_mark (begin_time, end_time - begin_time,
+                          "libdex.coroutines", state, label);
+}
+#endif
 
 static void     dex_coroutine_resume                (DexCoroutine          *coroutine);
 static void     dex_coroutine_discard               (DexFuture             *future);
@@ -190,6 +256,10 @@ dex_coroutine_finalize (DexObject *object)
 
   dex_coroutine_clear_user_data (coroutine);
   dex_coroutine_clear_pending (coroutine);
+#ifdef HAVE_SYSPROF
+  g_free (coroutine->profiler_run_label);
+  g_free (coroutine->profiler_runnable_label);
+#endif
 
   DEX_OBJECT_CLASS (dex_coroutine_parent_class)->finalize (object);
 }
@@ -223,6 +293,15 @@ dex_coroutine_set_queue (DexCoroutineScheduler *scheduler,
   if (coroutine->queue == queue)
     return;
 
+#ifdef HAVE_SYSPROF
+  if (coroutine->queue == CORO_QUEUE_RUNNABLE && coroutine->runnable_begin_time > 0)
+    {
+      dex_coroutine_mark_state (coroutine, coroutine->runnable_begin_time,
+                                DEX_PROFILER_CURRENT_TIME, "coro.runnable");
+      coroutine->runnable_begin_time = 0;
+    }
+#endif
+
   if (coroutine->queue == CORO_QUEUE_RUNNABLE)
     g_queue_unlink (&scheduler->runnable, &coroutine->link);
   else if (coroutine->queue == CORO_QUEUE_BLOCKED)
@@ -234,6 +313,10 @@ dex_coroutine_set_queue (DexCoroutineScheduler *scheduler,
     {
       coroutine->runnable = TRUE;
       g_queue_push_tail_link (&scheduler->runnable, &coroutine->link);
+#ifdef HAVE_SYSPROF
+      if (!coroutine->running && DEX_PROFILER_ACTIVE)
+        coroutine->runnable_begin_time = DEX_PROFILER_CURRENT_TIME;
+#endif
     }
   else if (queue == CORO_QUEUE_BLOCKED)
     {
@@ -439,6 +522,10 @@ dex_coroutine_scheduler_iteration (DexCoroutineScheduler *scheduler)
   DexCoroutine *coroutine = NULL;
   gboolean ret;
   gboolean release = FALSE;
+#ifdef HAVE_SYSPROF
+  gint64 run_begin_time = 0;
+  gint64 run_end_time;
+#endif
 
   g_mutex_lock (&scheduler->mutex);
   if ((coroutine = g_queue_peek_head (&scheduler->runnable)))
@@ -447,6 +534,18 @@ dex_coroutine_scheduler_iteration (DexCoroutineScheduler *scheduler)
 
       g_assert (coroutine->queue == CORO_QUEUE_RUNNABLE);
       g_assert (coroutine->link.data == coroutine);
+
+#ifdef HAVE_SYSPROF
+      run_begin_time = DEX_PROFILER_CURRENT_TIME;
+      if (coroutine->begin_time == 0)
+        coroutine->begin_time = run_begin_time;
+      if (coroutine->runnable_begin_time > 0)
+        {
+          dex_coroutine_mark_state (coroutine, coroutine->runnable_begin_time,
+                                    run_begin_time, "coro.runnable");
+          coroutine->runnable_begin_time = 0;
+        }
+#endif
 
       coroutine->queue = CORO_QUEUE_NONE;
       coroutine->running = TRUE;
@@ -460,9 +559,41 @@ dex_coroutine_scheduler_iteration (DexCoroutineScheduler *scheduler)
 
   dex_coroutine_resume (coroutine);
 
+#ifdef HAVE_SYSPROF
+  run_end_time = DEX_PROFILER_CURRENT_TIME;
+  dex_coroutine_mark_state (coroutine, run_begin_time, run_end_time, "coro.run");
+  if (coroutine->exited)
+    {
+      dex_coroutine_mark_state (coroutine, coroutine->registration_time,
+                                run_end_time, "coro.lifetime");
+
+      if (DEX_PROFILER_ACTIVE)
+        {
+          char *formatted_name = NULL;
+          const char *name = dex_future_get_name (DEX_FUTURE (coroutine));
+          const char *mark_name = "coro";
+
+          if (name != NULL && name[0] != 0)
+            {
+              formatted_name = g_strconcat ("coro.", name, NULL);
+              mark_name = formatted_name;
+            }
+
+          DEX_PROFILER_MARK_AT_TIME (coroutine->begin_time,
+                                     run_end_time - coroutine->begin_time,
+                                     mark_name, "lifetime");
+          g_free (formatted_name);
+        }
+    }
+#endif
+
   g_mutex_lock (&scheduler->mutex);
   coroutine->running = FALSE;
   scheduler->running = NULL;
+#ifdef HAVE_SYSPROF
+  if (!coroutine->exited && coroutine->queue == CORO_QUEUE_RUNNABLE && DEX_PROFILER_ACTIVE)
+    coroutine->runnable_begin_time = run_end_time;
+#endif
 
   if (coroutine->exited)
     {
@@ -571,6 +702,9 @@ dex_coroutine_scheduler_register (DexCoroutineScheduler *scheduler,
   g_assert (coroutine->coroutine_scheduler == NULL);
 
   coroutine->coroutine_scheduler = scheduler;
+#ifdef HAVE_SYSPROF
+  coroutine->registration_time = DEX_PROFILER_CURRENT_TIME;
+#endif
   dex_coroutine_set_queue (scheduler, coroutine, CORO_QUEUE_RUNNABLE);
 
   g_mutex_unlock (&scheduler->mutex);
@@ -630,6 +764,10 @@ dex_coroutine_new (DexCoroutineFunc func,
 
   coroutine = (DexCoroutine *)dex_object_create_instance (DEX_TYPE_COROUTINE);
   coroutine->thunk = dex_thunk_new (G_CALLBACK (func), user_data, user_data_destroy, NULL);
+
+#ifdef HAVE_SYSPROF
+  coroutine->profiler_id = g_atomic_int_add (&next_coroutine_profiler_id, 1) + 1;
+#endif
 
   return coroutine;
 }
