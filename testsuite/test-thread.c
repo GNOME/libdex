@@ -155,6 +155,37 @@ test_thread_wait_for (void)
   g_main_loop_unref (main_loop);
 }
 
+static gpointer
+resolve_promise_thread (gpointer data)
+{
+  dex_promise_resolve_boolean (data, TRUE);
+
+  return NULL;
+}
+
+static void
+test_thread_wait_for_all (void)
+{
+  DexPromise *last = dex_promise_new ();
+  DexFuture *all = dex_future_all (dex_future_new_reject (G_IO_ERROR,
+                                                          G_IO_ERROR_FAILED,
+                                                          "failed"),
+                                   dex_ref (last),
+                                   NULL);
+  GError *error = NULL;
+  GThread *thread;
+
+  g_assert_nonnull (dex_scheduler_get_thread_default ());
+  thread = g_thread_new ("resolve-last", resolve_promise_thread, last);
+
+  g_assert_false (dex_thread_wait_for_unsafe (all, &error));
+  g_assert_error (error, DEX_ERROR, DEX_ERROR_DEPENDENCY_FAILED);
+
+  g_thread_join (thread);
+  g_clear_error (&error);
+  dex_unref (last);
+}
+
 int
 main (int   argc,
       char *argv[])
@@ -163,5 +194,6 @@ main (int   argc,
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/Dex/TestSuite/Thread/spawn", test_thread_spawn);
   g_test_add_func ("/Dex/TestSuite/Thread/wait_for", test_thread_wait_for);
+  g_test_add_func ("/Dex/TestSuite/Thread/wait_for_all", test_thread_wait_for_all);
   return g_test_run ();
 }
