@@ -112,7 +112,8 @@ dex_trampoline_thread (gpointer data)
 #endif
 
   if (future == NULL)
-    future = dex_future_new_reject (DEX_ERROR, DEX_ERROR_NO_RESULT,
+    future = dex_future_new_reject (DEX_ERROR,
+                                    DEX_ERROR_NO_RESULT,
                                     "Thread callback returned NULL");
 
   scheduler = dex_ref (state->scheduler);
