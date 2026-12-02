@@ -207,6 +207,9 @@ dex_thread_spawn (const char     *thread_name,
  * Use this when running on a thread spawned with `dex_thread_spawn()` and
  * you need to block the thread until @future has resolved or rejected.
  *
+ * This function fails if the calling thread has a [class@Dex.Scheduler].
+ * See [func@Dex.thread_wait_for_unsafe] to allow blocking a scheduler thread.
+ *
  * Returns: %TRUE if @future resolved, otherwise %FALSE and @error is
  *   set to the rejection.
  *
@@ -217,7 +220,6 @@ dex_thread_wait_for (DexFuture  *future,
                      GError    **error)
 {
   DexThreadStorage *storage;
-  gboolean ret;
 
   g_return_val_if_fail (DEX_IS_FUTURE (future), FALSE);
 
@@ -230,6 +232,39 @@ dex_thread_wait_for (DexFuture  *future,
       dex_unref (future);
       return FALSE;
     }
+
+  return dex_thread_wait_for_unsafe (future, error);
+}
+
+/**
+ * dex_thread_wait_for_unsafe:
+ * @future: (transfer full): a [class@Dex.Future]
+ * @error: a location for a [struct@GLib.Error] or %NULL
+ *
+ * Blocks the calling thread until @future has resolved or rejected.
+ *
+ * Unlike [func@Dex.thread_wait_for], this function allows blocking a thread
+ * running a [class@Dex.Scheduler]. It does not iterate the thread's main
+ * context or dispatch scheduler work, including when called from a fiber.
+ *
+ * The caller must ensure that completing @future does not require work on
+ * the blocked thread. This includes callbacks needed to propagate completion.
+ * Otherwise, this function will deadlock. No deadlock detection is performed.
+ * Use [method@Dex.Future.await] when running on a fiber to suspend the fiber
+ * while allowing its scheduler to continue running.
+ *
+ * Returns: %TRUE if @future resolved, otherwise %FALSE and @error is
+ *   set to the rejection.
+ *
+ * Since: 1.3
+ */
+gboolean
+dex_thread_wait_for_unsafe (DexFuture  *future,
+                            GError    **error)
+{
+  gboolean ret;
+
+  g_return_val_if_fail (DEX_IS_FUTURE (future), FALSE);
 
   /* Short-circuit when @future is already completed */
   if (!dex_future_is_pending (future))
