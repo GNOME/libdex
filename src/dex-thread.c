@@ -21,12 +21,17 @@
 #include "config.h"
 
 #include <gobject/gvaluecollector.h>
+#if defined(__linux__) && defined(HAVE_SYSPROF)
+# include <sys/syscall.h>
+# include <unistd.h>
+#endif
 
 #include "dex-block.h"
 #include "dex-thunk-private.h"
 #include "dex-error.h"
 #include "dex-future-private.h"
 #include "dex-promise.h"
+#include "dex-profiler.h"
 #include "dex-thread.h"
 #include "dex-thread-storage-private.h"
 #include "dex-waiter-private.h"
@@ -36,6 +41,9 @@ typedef struct _ThreadSpawn
   DexScheduler *scheduler;
   DexPromise   *promise;
   DexThunk     *thunk;
+#ifdef HAVE_SYSPROF
+  gint64 registration_time;
+#endif
 } ThreadSpawn;
 
 static DexFuture *
@@ -79,6 +87,30 @@ dex_trampoline_thread (gpointer data)
   g_assert (DEX_IS_PROMISE (state->promise));
 
   future = dex_thunk_invoke (state->thunk);
+
+#ifdef HAVE_SYSPROF
+  if (DEX_PROFILER_ACTIVE)
+    {
+      const char *name = dex_future_get_name (DEX_FUTURE (state->promise));
+      gint64 end_time = DEX_PROFILER_CURRENT_TIME;
+      gint64 duration = end_time - state->registration_time;
+      char *mark_name = g_strconcat ("thread.", name, NULL);
+      char *label;
+
+      DEX_PROFILER_MARK_AT_TIME (state->registration_time, duration, mark_name, "lifetime");
+
+#ifdef __linux__
+      label = g_strdup_printf ("tid=%ld;%s [%p]", syscall (SYS_gettid), name, state);
+#else
+      label = g_strdup_printf ("%s [%p]", name, state);
+#endif
+      sysprof_collector_mark (state->registration_time, duration,
+                              "libdex.threads", "thread.lifetime", label);
+      g_free (label);
+      g_free (mark_name);
+    }
+#endif
+
   if (future == NULL)
     future = dex_future_new_reject (DEX_ERROR, DEX_ERROR_NO_RESULT,
                                     "Thread callback returned NULL");
@@ -153,6 +185,9 @@ dex_thread_spawn (const char     *thread_name,
   state->scheduler = dex_ref (scheduler);
   state->thunk = dex_thunk_new (G_CALLBACK (thread_func), user_data, user_data_destroy, scheduler);
   state->promise = dex_promise_new ();
+#ifdef HAVE_SYSPROF
+  state->registration_time = DEX_PROFILER_CURRENT_TIME;
+#endif
 
   dex_future_set_static_name (DEX_FUTURE (state->promise),
                               g_intern_string (thread_name));
