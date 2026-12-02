@@ -105,7 +105,7 @@ You can see this elsewhere in both GStreamer and GTK 4's render nodes.
 ## Terminology
 
  * **Future** describes something that can either resolve (succeed) or
-   reject (fail) now or in the future. It's resolved/rejected value is
+   reject (fail) now or in the future. Its resolved/rejected value is
    immutable after completing.
  * **Resolved** indicates that a future has completed successfully and
    provided a value which can be read by the consumer.
@@ -114,3 +114,4 @@ You can see this elsewhere in both GStreamer and GTK 4's render nodes.
  * **Promise** is a **Future** that allows user code to set the resolved
    or rejected value once.
 
+See [Terminology](docs/terminology.md) for additional nomenclature.
