@@ -24,9 +24,11 @@
 
 G_BEGIN_DECLS
 
+DEX_AVAILABLE_IN_1_3
+guint dex_get_available_parallelism (void);
 DEX_AVAILABLE_IN_ALL
-gsize dex_get_page_size      (void);
+gsize dex_get_min_stack_size        (void);
 DEX_AVAILABLE_IN_ALL
-gsize dex_get_min_stack_size (void);
+gsize dex_get_page_size             (void);
 
 G_END_DECLS
