@@ -155,11 +155,10 @@ dex_test_foo_class_init (DexTestFooClass *klass G_GNUC_UNUSED)
 
 typedef struct _FooServiceData
 {
-  GMainLoop *main_loop;
+  GMainLoop  *main_loop;
   DexTestFoo *foo;
-  guint own_name_id;
-  guint timeout_id;
-  gboolean acquired;
+  guint      own_name_id;
+  guint      timeout_id;
 } FooServiceData;
 
 static gboolean
@@ -183,18 +182,8 @@ bus_name_acquired_cb (GDBusConnection *connection,
                       gpointer         user_data)
 {
   FooServiceData *data = user_data;
-  DexTestFoo *foo = data->foo;
-  GError *error = NULL;
-
-  g_assert_true (g_dbus_interface_skeleton_export (G_DBUS_INTERFACE_SKELETON (foo),
-                                                   connection,
-                                                   "/org/example/foo",
-                                                   &error));
-  g_assert_no_error (error);
 
   data->timeout_id = g_timeout_add (100, send_signal_cb, data);
-
-  data->acquired = TRUE;
 }
 
 static void
@@ -231,6 +220,7 @@ run_foo_service_in_thread (GTask        *task,
   GError *error = NULL;
 
   main_context = g_main_context_new ();
+  g_main_context_push_thread_default (main_context);
   main_loop = g_main_loop_new (main_context, FALSE);
   g_assert_nonnull (main_loop);
 
@@ -239,13 +229,18 @@ run_foo_service_in_thread (GTask        *task,
 
   data.main_loop = main_loop;
   data.foo = foo;
-  data.acquired = FALSE;
   data.own_name_id = 0;
   data.timeout_id = 0;
 
   connection = get_new_session_connection_sync ();
   g_assert_no_error (error);
   g_assert_nonnull (connection);
+
+  g_assert_true (g_dbus_interface_skeleton_export (G_DBUS_INTERFACE_SKELETON (foo),
+                                                   connection,
+                                                   "/org/example/foo",
+                                                   &error));
+  g_assert_no_error (error);
 
   data.own_name_id =
     g_bus_own_name_on_connection (connection, "org.example.Foo",
@@ -261,12 +256,12 @@ run_foo_service_in_thread (GTask        *task,
   if (!g_cancellable_is_cancelled (cancellable))
     g_main_loop_run (main_loop);
 
-  if (data.acquired)
-    g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (data.foo));
+  g_dbus_interface_skeleton_unexport (G_DBUS_INTERFACE_SKELETON (data.foo));
 
   g_clear_handle_id (&data.timeout_id, g_source_remove);
 
   g_main_loop_unref (main_loop);
+  g_main_context_pop_thread_default (main_context);
   g_main_context_unref (main_context);
   g_clear_object (&foo);
   g_clear_object (&connection);
@@ -966,16 +961,6 @@ fiber_service (gpointer user_data)
   g_assert_no_error (error);
   g_assert_nonnull (connection);
 
-  dex_bus_own_name_on_connection (connection,
-                                  "org.example.Foo",
-                                  G_BUS_NAME_OWNER_FLAGS_ALLOW_REPLACEMENT |
-                                  G_BUS_NAME_OWNER_FLAGS_REPLACE,
-                                  &name_acquired,
-                                  &name_lost);
-
-  dex_await (g_steal_pointer (&name_acquired), &error);
-  g_assert_no_error (error);
-
   foo = g_object_new (DEX_TEST_TYPE_FOO, NULL);
   dex_dbus_interface_skeleton_set_flags (DEX_DBUS_INTERFACE_SKELETON (foo),
                                          DEX_DBUS_INTERFACE_SKELETON_FLAGS_HANDLE_METHOD_INVOCATIONS_IN_FIBER);
@@ -984,6 +969,16 @@ fiber_service (gpointer user_data)
                                                    connection,
                                                    "/org/example/foo",
                                                    &error));
+  g_assert_no_error (error);
+
+  dex_bus_own_name_on_connection (connection,
+                                  "org.example.Foo",
+                                  G_BUS_NAME_OWNER_FLAGS_ALLOW_REPLACEMENT |
+                                  G_BUS_NAME_OWNER_FLAGS_REPLACE,
+                                  &name_acquired,
+                                  &name_lost);
+
+  dex_await (g_steal_pointer (&name_acquired), &error);
   g_assert_no_error (error);
 
   dex_await (g_steal_pointer (&name_lost), &error);
