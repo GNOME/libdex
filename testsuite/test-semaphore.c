@@ -53,6 +53,8 @@ worker_thread_callback (DexFuture *future,
 {
   WorkerState *state = user_data;
 
+  g_assert_true (g_thread_self () == state->thread);
+
   g_atomic_int_inc (&total_count);
   state->handled++;
 
