@@ -684,6 +684,54 @@ test_deferred_concurrent_discard (void)
     }
 }
 
+typedef struct
+{
+  GThread *thread;
+  int      destroyed;
+} ResultState;
+
+static void
+result_destroyed (gpointer  data,
+                  GObject  *object)
+{
+  ResultState *state = data;
+
+  g_assert_true (g_thread_self () == state->thread);
+  g_atomic_int_inc (&state->destroyed);
+}
+
+static DexFuture *
+return_object (gpointer data)
+{
+  GObject *object = g_object_new (G_TYPE_OBJECT, NULL);
+
+  g_object_weak_ref (object, result_destroyed, data);
+  return dex_future_new_take_object (object);
+}
+
+static void
+test_deferred_release_result (void)
+{
+  DexThreadPool *pool = dex_thread_pool_new (1);
+  DexFuture *deferred;
+  GError *error = NULL;
+  ResultState state = { g_thread_self (), 0 };
+
+  deferred = dex_deferred_new_on_thread_pool (pool,
+                                              "release-result",
+                                              return_object,
+                                              &state,
+                                              NULL);
+  g_assert_true (dex_thread_wait_for_unsafe (deferred, &error));
+  g_assert_no_error (error);
+  g_assert_true (dex_thread_wait_for_unsafe (dex_thread_pool_close (pool, DEX_THREAD_POOL_SHUTDOWN_DRAIN), &error));
+  g_assert_no_error (error);
+  dex_unref (pool);
+
+  g_assert_cmpint (g_atomic_int_get (&state.destroyed), ==, 0);
+  wait_destroyed (&state.destroyed, 1);
+}
+
 int
 main (int   argc,
       char *argv[])
@@ -704,5 +752,6 @@ main (int   argc,
   g_test_add_func ("/Dex/Deferred/discard_before_callback", test_deferred_discard_before_callback);
   g_test_add_func ("/Dex/Deferred/discard_after_callback", test_deferred_discard_after_callback);
   g_test_add_func ("/Dex/Deferred/concurrent_discard", test_deferred_concurrent_discard);
+  g_test_add_func ("/Dex/Deferred/release-result", test_deferred_release_result);
   return g_test_run ();
 }
