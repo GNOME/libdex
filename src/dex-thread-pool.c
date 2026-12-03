@@ -90,6 +90,8 @@ typedef struct
   DexFuture           *result;
   DexFuture           *completed;
   GList                completion_link;
+  guint                started : 1;
+  guint                cancelled : 1;
 } DexThreadPoolJob;
 
 typedef struct
@@ -241,11 +243,37 @@ dex_thread_pool_job_propagate (DexFuture *future,
 }
 
 static void
+dex_thread_pool_job_cancel (DexFuture    *future,
+                            const GError *error)
+{
+  DexThreadPoolJob *job = (DexThreadPoolJob *)future;
+  gboolean cancelled = FALSE;
+
+  dex_object_lock (job);
+  if (!job->started && !job->cancelled)
+    {
+      job->cancelled = TRUE;
+      dex_ref (job);
+      cancelled = TRUE;
+    }
+  dex_object_unlock (job);
+
+  if (cancelled)
+    {
+      DexFuture *rejected = dex_future_new_for_error (g_error_copy (error));
+
+      dex_thread_pool_job_complete (job, rejected);
+      dex_unref (rejected);
+    }
+}
+
+static void
 dex_thread_pool_job_class_init (DexThreadPoolJobClass *klass)
 {
   DexFutureClass *future_class = DEX_FUTURE_CLASS (klass);
 
   future_class->propagate = dex_thread_pool_job_propagate;
+  future_class->cancel = dex_thread_pool_job_cancel;
 }
 
 static void
@@ -258,6 +286,16 @@ static void
 dex_thread_pool_job_reject (DexThreadPoolJob *job)
 {
   DexFuture *rejected;
+
+  dex_object_lock (job);
+  job->started = TRUE;
+  if (job->cancelled)
+    {
+      dex_object_unlock (job);
+      dex_unref (job);
+      return;
+    }
+  dex_object_unlock (job);
 
   rejected = dex_future_new_reject (DEX_ERROR,
                                     DEX_ERROR_SEMAPHORE_CLOSED,
@@ -278,6 +316,16 @@ dex_thread_pool_worker (gpointer data)
 
       if ((gpointer)job == &stop_addr)
         break;
+
+      dex_object_lock (job);
+      job->started = TRUE;
+      if (job->cancelled)
+        {
+          dex_object_unlock (job);
+          dex_unref (job);
+          continue;
+        }
+      dex_object_unlock (job);
 
       dex_ref (job);
       DEX_PROFILER_BEGIN_MARK;
@@ -471,6 +519,9 @@ dex_thread_pool_get_n_threads (DexThreadPool *pool)
  * The returned future adopts the value or error of the future returned by
  * @thread_func. Returning %NULL resolves to %TRUE. The worker can run another
  * job as soon as @thread_func returns, without waiting for its future.
+ *
+ * [method@Dex.TaskGroup.cancel] cancels jobs that have not started. Once a
+ * worker claims a job, it completes with the worker's value or error instead.
  *
  * Callback data remains alive until the returned result completes, even if the
  * submission future is dropped or discarded. It is freed on the submitting

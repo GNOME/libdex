@@ -55,14 +55,18 @@ typedef struct _DexFutureClass
   /* Called after a dependent is chained, without the future's lock held.
    * Implementations may start work and complete the future here.
    */
-  void     (*observe)   (DexFuture *future);
-  gboolean (*propagate) (DexFuture *future,
-                         DexFuture *completed);
-  void     (*discard)   (DexFuture *future);
+  void     (*observe)   (DexFuture    *future);
+  gboolean (*propagate) (DexFuture    *future,
+                         DexFuture    *completed);
+  void     (*discard)   (DexFuture    *future);
+  void     (*cancel)    (DexFuture    *future,
+                         const GError *error);
 } DexFutureClass;
 
 void          dex_future_chain          (DexFuture     *future,
                                          DexFuture     *chained);
+void          dex_future_cancel         (DexFuture     *future,
+                                         const GError  *error);
 void          dex_future_abandon        (DexFuture     *future);
 void          dex_future_complete       (DexFuture     *future,
                                          const GValue  *value,

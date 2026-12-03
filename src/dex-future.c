@@ -467,6 +467,24 @@ dex_future_chain (DexFuture *future,
 }
 
 void
+dex_future_cancel (DexFuture    *future,
+                   const GError *error)
+{
+  g_return_if_fail (DEX_IS_FUTURE (future));
+  g_return_if_fail (error != NULL);
+
+  if (DEX_FUTURE_GET_CLASS (future)->cancel != NULL)
+    {
+      DEX_FUTURE_GET_CLASS (future)->cancel (future, error);
+    }
+  else
+    {
+      dex_future_abandon (future);
+      dex_future_complete (future, NULL, g_error_copy (error));
+    }
+}
+
+void
 dex_future_abandon (DexFuture *future)
 {
   g_return_if_fail (DEX_IS_FUTURE (future));

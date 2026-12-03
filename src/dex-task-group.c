@@ -64,7 +64,9 @@ typedef struct _DexTaskGroupClass
  *
  * Cancellation is stronger than ordinary discard-driven cleanup: calling
  * [method@Dex.TaskGroup.cancel] cancels all tracked children, including nested
- * task groups, and completes the task group with a cancellation error. When
+ * task groups, and completes the task group with a cancellation error. Thread
+ * pool jobs that have already started retain their eventual value or error;
+ * cancellation prevents queued jobs from starting. When
  * [method@Dex.TaskGroup.close] is used instead, the task group resolves only
  * after every tracked future has resolved or rejected.
  *
@@ -413,8 +415,7 @@ dex_task_group_cancel_child (DexTaskGroup *group,
 
   dex_object_unlock (group);
 
-  dex_future_abandon (future);
-  dex_future_complete (future, NULL, g_error_copy (static_cancelled));
+  dex_future_cancel (future, static_cancelled);
   dex_future_discard (future, DEX_FUTURE (group));
 
   dex_unref (future);
