@@ -576,6 +576,29 @@ test_future_set_all_preresolved_error (void)
 }
 
 static void
+test_future_set_all_error_before_last_completion (void)
+{
+  DexPromise *first = dex_promise_new ();
+  DexPromise *last = dex_promise_new ();
+  DexFuture *future = dex_future_all (DEX_FUTURE (first), DEX_FUTURE (last), NULL);
+  GError *error = NULL;
+
+  dex_promise_reject (first,
+                      g_error_new_literal (G_IO_ERROR,
+                                           G_IO_ERROR_FAILED,
+                                           "Failed"));
+  ASSERT_STATUS (future, DEX_FUTURE_STATUS_PENDING);
+
+  dex_promise_resolve_int (last, 42);
+  ASSERT_STATUS (future, DEX_FUTURE_STATUS_REJECTED);
+  g_assert_null (dex_future_get_value (future, &error));
+  g_assert_error (error, DEX_ERROR, DEX_ERROR_DEPENDENCY_FAILED);
+
+  g_clear_error (&error);
+  dex_unref (future);
+}
+
+static void
 test_future_set_any_preresolved_error (void)
 {
   DexPromise *promise1 = dex_promise_new ();
@@ -1173,6 +1196,7 @@ main (int   argc,
   g_test_add_func ("/Dex/TestSuite/Future/any_preresolved", test_future_set_any_preresolved);
   g_test_add_func ("/Dex/TestSuite/Future/all_preresolved", test_future_set_all_preresolved);
   g_test_add_func ("/Dex/TestSuite/Future/all_preresolved_error", test_future_set_all_preresolved_error);
+  g_test_add_func ("/Dex/TestSuite/Future/all_error_before_last_completion", test_future_set_all_error_before_last_completion);
   g_test_add_func ("/Dex/TestSuite/Future/any_preresolved_error", test_future_set_any_preresolved_error);
   g_test_add_func ("/Dex/TestSuite/Future/all", test_future_all);
   g_test_add_func ("/Dex/TestSuite/Future/all_race", test_future_all_race);
