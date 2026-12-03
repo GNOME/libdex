@@ -452,37 +452,31 @@ test_limiter_not_reached (DexFuture *future,
   return dex_future_new_true ();
 }
 
-static DexFuture *
-test_limiter_discard_waiting_fiber (gpointer user_data)
-{
-  DexLimiter * limiter = dex_limiter_new (1);
-  GError * error = NULL;
-  DexFuture *block;
-  DexFuture *second;
-  DexFuture *third;
-
-  g_assert_true (dex_await (dex_limiter_acquire (limiter), &error));
-  g_assert_no_error (error);
-
-  second = dex_limiter_acquire (limiter);
-  block = dex_future_then (second, test_limiter_not_reached, NULL, NULL);
-  dex_clear (&block);
-
-  dex_limiter_release (limiter);
-  dex_await (dex_timeout_new_msec (10), NULL);
-
-  third = dex_limiter_acquire (limiter);
-  g_assert_true (dex_await (third, &error));
-  g_assert_no_error (error);
-  dex_limiter_release (limiter);
-
-  return dex_future_new_true ();
-}
-
 static void
 test_limiter_discard_waiting (void)
 {
-  run_test_fiber (test_limiter_discard_waiting_fiber, NULL);
+  DexLimiter *limiter = dex_limiter_new (1);
+  GError *error = NULL;
+
+  g_assert_true (dex_thread_wait_for_unsafe (dex_limiter_acquire (limiter), &error));
+  g_assert_no_error (error);
+
+  for (guint i = 0; i < 100000; i++)
+    {
+      DexFuture *block;
+
+      block = dex_future_then (dex_limiter_acquire (limiter),
+                               test_limiter_not_reached, NULL, NULL);
+      dex_unref (block);
+    }
+
+  dex_limiter_release (limiter);
+  g_assert_true (dex_thread_wait_for_unsafe (dex_limiter_acquire (limiter), &error));
+  g_assert_no_error (error);
+  dex_limiter_release (limiter);
+  g_assert_true (dex_thread_wait_for_unsafe (dex_limiter_close_after_drain (limiter), &error));
+  g_assert_no_error (error);
+  dex_unref (limiter);
 }
 
 static DexFuture *
@@ -815,6 +809,47 @@ test_limiter_close_after_drain (void)
   run_test_fiber (test_limiter_close_after_drain_fiber, NULL);
 }
 
+static DexFuture *
+release_permit_on_worker (gpointer data)
+{
+  dex_limiter_release (data);
+
+  return dex_future_new_true ();
+}
+
+static void
+test_limiter_blocking_main (void)
+{
+  DexThreadPool *pool = dex_thread_pool_new (1);
+  DexLimiter *limiter = dex_limiter_new (1);
+  DexFuture *first;
+  DexFuture *second;
+  DexFuture *release;
+  GError *error = NULL;
+
+  first = dex_limiter_acquire (limiter);
+  g_assert_true (dex_future_is_resolved (first));
+  dex_unref (first);
+
+  second = dex_limiter_acquire (limiter);
+  g_assert_true (dex_future_is_pending (second));
+  release = dex_thread_pool_submit (pool,
+                                    "release-permit",
+                                    release_permit_on_worker,
+                                    limiter,
+                                    NULL);
+  g_assert_true (dex_thread_wait_for_unsafe (second, &error));
+  g_assert_no_error (error);
+  g_assert_true (dex_thread_wait_for_unsafe (release, &error));
+  g_assert_no_error (error);
+  dex_limiter_release (limiter);
+
+  g_assert_true (dex_thread_wait_for_unsafe (dex_thread_pool_close (pool, DEX_THREAD_POOL_SHUTDOWN_DRAIN), &error));
+  g_assert_no_error (error);
+  dex_unref (pool);
+  dex_unref (limiter);
+}
+
 int
 main (int argc,
       char *argv[])
@@ -844,6 +879,6 @@ main (int argc,
   g_test_add_func ("/Dex/TestSuite/Limiter/close", test_limiter_close);
   g_test_add_func ("/Dex/TestSuite/Limiter/close_after_drain",
                    test_limiter_close_after_drain);
-
+  g_test_add_func ("/Dex/TestSuite/Limiter/blocking-main", test_limiter_blocking_main);
   return g_test_run ();
 }

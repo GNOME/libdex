@@ -66,6 +66,7 @@ struct _DexLimiterAcquire
   DexFuture parent_instance;
 
   DexLimiter *limiter;
+  DexFuture  *waiting;
   guint       discarded : 1;
 };
 
@@ -186,12 +187,12 @@ dex_limiter_acquire_mark_acquired (DexLimiterAcquire *acquire,
   return acquired;
 }
 
-static DexFuture *
-dex_limiter_acquire_wait_cb (DexFuture *completed,
-                             gpointer   user_data)
+static gboolean
+dex_limiter_acquire_propagate (DexFuture *future,
+                               DexFuture *completed)
 {
   static const GValue limiter_acquired_value = {G_TYPE_BOOLEAN, {{.v_int = TRUE}, {.v_int = 0}}};
-  DexLimiterAcquire *acquire = user_data;
+  DexLimiterAcquire *acquire = (DexLimiterAcquire *)future;
   GError *error = NULL;
   gboolean should_release = FALSE;
   gboolean closed;
@@ -255,7 +256,10 @@ dex_limiter_acquire_wait_cb (DexFuture *completed,
 
   dex_limiter_maybe_resolve_drain (acquire->limiter);
 
-  return NULL;
+  dex_clear (&acquire->waiting);
+  dex_unref (acquire);
+
+  return TRUE;
 }
 
 static void
@@ -275,6 +279,7 @@ dex_limiter_acquire_finalize (DexObject *object)
 {
   DexLimiterAcquire *acquire = (DexLimiterAcquire *)object;
 
+  dex_clear (&acquire->waiting);
   dex_clear (&acquire->limiter);
 
   DEX_OBJECT_CLASS (dex_limiter_acquire_parent_class)->finalize (object);
@@ -289,6 +294,7 @@ dex_limiter_acquire_class_init (DexLimiterAcquireClass *acquire_class)
   object_class->finalize = dex_limiter_acquire_finalize;
 
   future_class->discard = dex_limiter_acquire_discard;
+  future_class->propagate = dex_limiter_acquire_propagate;
 }
 
 static void
@@ -523,6 +529,7 @@ dex_limiter_get_max_concurrency (DexLimiter *limiter)
  *
  * Acquires one permit from @limiter.
  *
+ * Acquisition completes without dispatching a scheduler or main context.
  * The returned future resolves to %TRUE when a permit has been acquired. Call
  * [method@Dex.Limiter.release] exactly once for each resolved acquisition.
  *
@@ -538,7 +545,6 @@ DexFuture *
 dex_limiter_acquire (DexLimiter *limiter)
 {
   DexLimiterAcquire *acquire;
-  DexFuture *wait;
 
   dex_return_error_if_fail (DEX_IS_LIMITER (limiter));
 
@@ -552,16 +558,14 @@ dex_limiter_acquire (DexLimiter *limiter)
     }
 
   limiter->pending_acquires++;
-  dex_object_unlock (limiter);
 
   acquire = (DexLimiterAcquire *)dex_object_create_instance (dex_limiter_acquire_get_type ());
   acquire->limiter = dex_ref (limiter);
 
-  wait = dex_future_finally (dex_semaphore_wait (limiter->semaphore),
-                             dex_limiter_acquire_wait_cb,
-                             dex_ref (acquire),
-                             dex_unref);
-  dex_future_disown (wait);
+  dex_ref (acquire);
+  acquire->waiting = dex_semaphore_wait (limiter->semaphore);
+  dex_object_unlock (limiter);
+  dex_future_chain (acquire->waiting, DEX_FUTURE (acquire));
 
   return DEX_FUTURE (acquire);
 }
