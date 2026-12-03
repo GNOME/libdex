@@ -25,6 +25,7 @@
 #include "dex-block.h"
 #include "dex-thunk-private.h"
 #include "dex-deferred.h"
+#include "dex-disowned-private.h"
 #include "dex-error.h"
 #include "dex-future-private.h"
 #include "dex-thread.h"
@@ -570,26 +571,12 @@ dex_deferred_observe (DexFuture *future)
   dex_object_unlock (self);
 
   if (state->kind == DEX_DEFERRED_THREAD || state->kind == DEX_DEFERRED_THREAD_POOL)
-    {
-      DexScheduler *scheduler = dex_deferred_ref_scheduler (NULL);
-
-      /* Native work continues after discard. Keep its result and pool alive
-       * until completion, releasing them on the scheduler so pool finalization
-       * cannot join the worker from within that worker.
-       */
-      dex_future_disown_full (dex_block_new (dex_ref (started),
-                                             scheduler,
-                                             DEX_BLOCK_KIND_FINALLY,
-                                             dex_deferred_finished,
-                                             state,
-                                             dex_deferred_state_destroy),
-                              scheduler);
-      dex_unref (scheduler);
-    }
+    dex_future_disown_direct (dex_ref (started),
+                              state->scheduler,
+                              state,
+                              dex_deferred_state_destroy);
   else
-    {
-      dex_deferred_state_free (state);
-    }
+    dex_deferred_state_free (state);
 
   dex_deferred_attach (self, started);
 }
