@@ -33,6 +33,7 @@ typedef struct _DexCoroutineScheduler DexCoroutineScheduler;
 typedef struct _DexFiberScheduler     DexFiberScheduler;
 typedef struct _DexFuture             DexFuture;
 typedef struct _DexScheduler          DexScheduler;
+typedef struct _DexSemaphoreDispatch  DexSemaphoreDispatch;
 typedef struct _DexThreadPoolWorker   DexThreadPoolWorker;
 
 typedef struct _DexThreadStorage
@@ -46,6 +47,7 @@ typedef struct _DexThreadStorage
   DexFuture             *boolean_futures[2];
   GQueue                *gate_queue;
   GQueue                *thread_pool_queue;
+  DexSemaphoreDispatch  *semaphore_dispatch;
   guint                  sync_dispatch_depth;
 } DexThreadStorage;
 

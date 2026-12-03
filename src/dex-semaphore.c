@@ -23,11 +23,9 @@
 
 #include <gio/gio.h>
 
-#include "dex-block.h"
 #include "dex-error.h"
 #include "dex-future-private.h"
 #include "dex-object-private.h"
-#include "dex-promise.h"
 #include "dex-semaphore-private.h"
 #include "dex-thread-storage-private.h"
 
@@ -43,7 +41,7 @@
  * In the past, we used io_uring/eventfd on Linux but this turns out to be
  * faster simply because we do not enter the kernel. In synthetic benchmarks
  * we spent about 2/3 the time in kernel workers that was not necessary.
- * Expecially since we need this implementation on non-Linux anyway.
+ * Especially since we need this implementation on non-Linux anyway.
  */
 
 #define DEX_TYPE_SEMAPHORE_WAITER dex_semaphore_waiter_type
@@ -65,6 +63,13 @@ DEX_DEFINE_FINAL_TYPE (DexSemaphoreWaiter, dex_semaphore_waiter, DEX_TYPE_FUTURE
 
 static GError semaphore_closed_error;
 static GValue semaphore_waiter_value;
+
+struct _DexSemaphoreDispatch
+{
+  DexSemaphoreDispatch *previous;
+  DexSemaphore         *semaphore;
+  GQueue                ready;
+};
 
 static void
 dex_semaphore_waiter_class_init (DexSemaphoreWaiterClass *semaphore_waiter_class)
@@ -149,50 +154,57 @@ void
 dex_semaphore_post_many (DexSemaphore *semaphore,
                          guint         count)
 {
-  GQueue queue;
+  DexSemaphoreDispatch dispatch = { 0 };
+  DexSemaphoreDispatch *active;
+  DexThreadStorage *storage;
+  GQueue *ready;
 
   g_return_if_fail (DEX_IS_SEMAPHORE (semaphore));
 
   if (count == 0)
     return;
 
-  queue = (GQueue) G_QUEUE_INIT;
+  storage = dex_thread_storage_get ();
+  dispatch.previous = storage->semaphore_dispatch;
+  dispatch.semaphore = semaphore;
+  active = dispatch.previous;
 
-  /* Post count and steal as many workers as we can complete
-   * immediately which are waiting on a result.
-   */
+  while (active != NULL && active->semaphore != semaphore)
+    active = active->previous;
+
+  ready = active != NULL ? &active->ready : &dispatch.ready;
+
   dex_object_lock (semaphore);
+
   semaphore->counter += count;
   while (semaphore->counter > 0 && semaphore->waiters.length > 0)
     {
-      g_queue_push_tail_link (&queue, g_queue_pop_head_link (&semaphore->waiters));
+      g_queue_push_tail_link (ready, g_queue_pop_head_link (&semaphore->waiters));
       semaphore->counter--;
     }
   dex_object_unlock (semaphore);
 
-  /* Now complete the waiters outside our object lock */
-  while (queue.length > 0)
+  if (active != NULL || dispatch.ready.length == 0)
+    return;
+
+  storage->semaphore_dispatch = &dispatch;
+
+  while (dispatch.ready.length > 0)
     {
-      DexSemaphoreWaiter *waiter = g_queue_pop_head_link (&queue)->data;
+      DexSemaphoreWaiter *waiter = g_queue_pop_head_link (&dispatch.ready)->data;
+
       dex_future_complete (DEX_FUTURE (waiter), &semaphore_waiter_value, NULL);
       dex_unref (waiter);
     }
-}
 
-static DexFuture *
-dex_semaphore_wait_on_scheduler (DexFuture *future,
-                                 gpointer   user_data)
-{
-  return dex_ref (future);
+  storage->semaphore_dispatch = dispatch.previous;
 }
 
 DexFuture *
 dex_semaphore_wait (DexSemaphore *semaphore)
 {
-  DexFuture *ret = NULL;
+  DexFuture *ret;
   DexSemaphoreWaiter *waiter;
-  DexScheduler *scheduler;
-  DexFuture *block;
 
   g_return_val_if_fail (DEX_IS_SEMAPHORE (semaphore), NULL);
 
@@ -204,28 +216,11 @@ dex_semaphore_wait (DexSemaphore *semaphore)
 
       return dex_future_new_true ();
     }
-  else
-    {
-      waiter = (DexSemaphoreWaiter *)dex_object_create_instance (DEX_TYPE_SEMAPHORE_WAITER);
 
-      scheduler = dex_scheduler_ref_thread_default ();
-
-      g_assert (scheduler != NULL);
-      g_assert (DEX_IS_SCHEDULER (scheduler));
-
-      block = dex_block_new (dex_ref (waiter),
-                             scheduler,
-                             DEX_BLOCK_KIND_FINALLY,
-                             dex_semaphore_wait_on_scheduler, NULL, NULL);
-      g_queue_push_tail_link (&semaphore->waiters, &waiter->link);
-      ret = DEX_FUTURE (g_steal_pointer (&block));
-
-      dex_unref (scheduler);
-    }
+  waiter = (DexSemaphoreWaiter *)dex_object_create_instance (dex_semaphore_waiter_type);
+  g_queue_push_tail_link (&semaphore->waiters, &waiter->link);
+  ret = dex_ref (waiter);
   dex_object_unlock (semaphore);
-
-  g_assert (ret != NULL);
-  g_assert (DEX_IS_FUTURE (ret));
 
   return ret;
 }
@@ -233,24 +228,22 @@ dex_semaphore_wait (DexSemaphore *semaphore)
 void
 dex_semaphore_close (DexSemaphore *semaphore)
 {
+  GQueue queue;
+
   g_return_if_fail (DEX_IS_SEMAPHORE (semaphore));
 
   dex_object_lock (semaphore);
-
-  if (semaphore->waiters.length > 0)
-    {
-      GQueue queue = semaphore->waiters;
-      semaphore->waiters = (GQueue) {NULL, NULL, 0};
-
-      while (queue.length)
-        {
-          DexSemaphoreWaiter *waiter = g_queue_pop_head_link (&queue)->data;
-          dex_future_complete (DEX_FUTURE (waiter),
-                               NULL,
-                               g_error_copy (&semaphore_closed_error));
-          dex_unref (waiter);
-        }
-    }
-
+  queue = semaphore->waiters;
+  semaphore->waiters = (GQueue) G_QUEUE_INIT;
   dex_object_unlock (semaphore);
+
+  while (queue.length > 0)
+    {
+      DexSemaphoreWaiter *waiter = g_queue_pop_head_link (&queue)->data;
+
+      dex_future_complete (DEX_FUTURE (waiter),
+                           NULL,
+                           g_error_copy (&semaphore_closed_error));
+      dex_unref (waiter);
+    }
 }

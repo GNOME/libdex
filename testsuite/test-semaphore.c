@@ -21,6 +21,7 @@
 #include <libdex.h>
 
 #include "dex-aio-backend-private.h"
+#include "dex-disowned-private.h"
 #include "dex-main-scheduler-private.h"
 #include "dex-semaphore-private.h"
 #include "dex-thread-storage-private.h"
@@ -30,6 +31,12 @@
 static guint total_count;
 static gboolean in_shutdown;
 static guint done;
+
+typedef struct
+{
+  GAsyncQueue *entered;
+  GAsyncQueue *release;
+} BlockingState;
 
 typedef struct
 {
@@ -128,6 +135,47 @@ test_semaphore_threaded (void)
   dex_unref (semaphore);
 }
 
+static void
+block_completion (gpointer data)
+{
+  BlockingState *state = data;
+
+  g_async_queue_push (state->entered, state);
+  g_async_queue_pop (state->release);
+}
+
+static gpointer
+post_on_thread (gpointer data)
+{
+  dex_semaphore_post (data);
+  return NULL;
+}
+
+static void
+test_semaphore_independent_posts (void)
+{
+  BlockingState state = { g_async_queue_new (), g_async_queue_new () };
+  DexSemaphore *semaphore = dex_semaphore_new ();
+  DexFuture *first = dex_semaphore_wait (semaphore);
+  DexFuture *second = dex_semaphore_wait (semaphore);
+  GThread *thread;
+
+  dex_future_disown_direct (first, NULL, &state, block_completion);
+  thread = g_thread_new ("semaphore-post", post_on_thread, semaphore);
+  g_assert_true (g_async_queue_timeout_pop (state.entered, 5 * G_USEC_PER_SEC) == &state);
+
+  dex_semaphore_post (semaphore);
+  g_assert_true (dex_future_is_resolved (second));
+
+  g_async_queue_push (state.release, &state);
+  g_thread_join (thread);
+
+  dex_unref (second);
+  dex_unref (semaphore);
+  g_async_queue_unref (state.entered);
+  g_async_queue_unref (state.release);
+}
+
 int
 main (int argc,
       char *argv[])
@@ -135,5 +183,6 @@ main (int argc,
   dex_init ();
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/Dex/TestSuite/Semaphore/threaded", test_semaphore_threaded);
+  g_test_add_func ("/Dex/TestSuite/Semaphore/independent-posts", test_semaphore_independent_posts);
   return g_test_run ();
 }
