@@ -24,6 +24,7 @@
 #include <gio/gio.h>
 
 #include "dex-block-private.h"
+#include "dex-disowned-private.h"
 #include "dex-fd-private.h"
 #include "dex-error.h"
 #include "dex-future-private.h"
@@ -2019,16 +2020,7 @@ dex_future_disown_cb (DexFuture *resolved,
 void
 dex_future_disown (DexFuture *future)
 {
-  DexFuture **pfuture;
-
-  g_return_if_fail (DEX_IS_FUTURE (future));
-
-  pfuture = g_atomic_rc_box_new0 (DexFuture *);
-  *pfuture = dex_future_finally (future,
-                                 dex_future_disown_cb,
-                                 pfuture_ref (pfuture),
-                                 (GDestroyNotify)pfuture_unref);
-  pfuture_unref (pfuture);
+  dex_future_disown_direct (future, dex_scheduler_get_thread_default (), NULL, NULL);
 }
 
 void

@@ -99,7 +99,7 @@ dex_future_disown_direct (DexFuture      *future,
 
   self = (DexDisowned *)dex_object_create_instance (dex_disowned_type);
   self->future = future;
-  if (scheduler != NULL && data != NULL && notify != NULL)
+  if (scheduler != NULL)
     self->scheduler = dex_ref (scheduler);
   self->data = data;
   self->notify = notify;

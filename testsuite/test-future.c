@@ -1194,6 +1194,60 @@ test_future_with_timeout_disowned (void)
   g_main_loop_unref (main_loop);
 }
 
+typedef struct
+{
+  GThread  *thread;
+  gboolean  finalized;
+} DisownFinalizeState;
+
+typedef struct
+{
+  DexPromise *promise;
+  GObject    *object;
+} DisownResolveState;
+
+static void
+disown_object_finalized (gpointer  data,
+                         GObject  *where_the_object_was)
+{
+  DisownFinalizeState *state = data;
+
+  g_assert_true (g_thread_self () == state->thread);
+  state->finalized = TRUE;
+}
+
+static gpointer
+disown_resolve_on_worker (gpointer data)
+{
+  DisownResolveState *state = data;
+
+  dex_promise_resolve_object (state->promise, state->object);
+  dex_unref (state->promise);
+
+  return NULL;
+}
+
+static void
+test_future_disown_finalizes_on_caller (void)
+{
+  DisownFinalizeState finalize = { g_thread_self (), FALSE };
+  DisownResolveState resolve = { dex_promise_new (), g_object_new (G_TYPE_OBJECT, NULL) };
+  GThread *thread;
+
+  g_object_weak_ref (resolve.object, disown_object_finalized, &finalize);
+  dex_future_disown (dex_ref (resolve.promise));
+
+  thread = g_thread_new ("disown-resolve", disown_resolve_on_worker, &resolve);
+  g_thread_join (thread);
+
+  g_assert_false (finalize.finalized);
+
+  while (g_main_context_pending (NULL))
+    g_main_context_iteration (NULL, FALSE);
+
+  g_assert_true (finalize.finalized);
+}
+
 #ifdef G_OS_UNIX
 static void
 test_unix_signal_sigusr2 (void)
@@ -1359,6 +1413,8 @@ main (int   argc,
                    test_future_with_timeout_times_out);
   g_test_add_func ("/Dex/TestSuite/Future/with-timeout/disowned",
                    test_future_with_timeout_disowned);
+  g_test_add_func ("/Dex/TestSuite/Future/disown/finalizes-on-caller",
+                   test_future_disown_finalizes_on_caller);
   g_test_add_func ("/Dex/TestSuite/AsyncPair/boolean", test_async_pair_gboolean);
   g_test_add_func ("/Dex/TestSuite/AsyncPair/int", test_async_pair_int);
   g_test_add_func ("/Dex/TestSuite/AsyncPair/uint", test_async_pair_guint);
