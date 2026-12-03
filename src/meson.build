@@ -12,6 +12,7 @@ libdex_sources = [
   'dex-generator-functional.c',
   'dex-tuple.c',
   'dex-delayed.c',
+  'dex-disowned.c',
   'dex-enums.c',
   'dex-error.c',
   'dex-fd.c',

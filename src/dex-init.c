@@ -23,6 +23,7 @@
 
 #include "libdex.h"
 
+#include "dex-disowned-private.h"
 #include "dex-main-scheduler-private.h"
 #include "dex-infinite-private.h"
 #include "dex-scheduler-private.h"
@@ -57,6 +58,7 @@ dex_init_once (void)
 
   /* Future types */
   g_type_ensure (DEX_TYPE_FUTURE);
+  g_type_ensure (DEX_TYPE_DISOWNED);
   g_type_ensure (DEX_TYPE_ASYNC_PAIR);
   g_type_ensure (DEX_TYPE_FIBER);
   g_type_ensure (DEX_TYPE_COROUTINE);
