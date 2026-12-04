@@ -1,5 +1,5 @@
-libdex 1.2.1 (unreleased)
-=========================
+libdex 1.2.1
+============
 
  * Release POSIX AIO backends when their contexts are finalized
  * Fix io_uring read and write error reporting
