@@ -36,6 +36,114 @@
 #define ASSERT_CMPINT(future, op, value) ASSERT_CMP(future, int, int, op, value)
 #define ASSERT_CMPUINT(future, op, value) ASSERT_CMP(future, int, uint, op, value)
 
+typedef struct
+{
+  guint calls;
+  guint destroyed;
+} PayloadState;
+
+static DexFuture *
+channel_payload_cb (DexFuture *future,
+                    gpointer   data)
+{
+  PayloadState *state = data;
+
+  state->calls++;
+
+  return dex_ref (future);
+}
+
+static void
+channel_payload_destroy (gpointer data)
+{
+  PayloadState *state = data;
+
+  state->destroyed++;
+}
+
+static void
+test_channel_pending_payload (void)
+{
+  for (guint receive_first = 0; receive_first < 2; receive_first++)
+    for (guint reject = 0; reject < 2; reject++)
+      {
+        PayloadState state = { 0 };
+        DexPromise *promise = dex_promise_new ();
+        DexChannel *channel = dex_channel_new (0);
+        DexFuture *payload;
+        DexFuture *receive = NULL;
+        DexFuture *send;
+        GError *error = NULL;
+        int value;
+
+        payload = dex_future_finally (dex_ref (promise), channel_payload_cb,
+                                      &state, channel_payload_destroy);
+
+        if (receive_first)
+          receive = dex_channel_receive (channel);
+
+        send = dex_channel_send (channel, payload);
+        if (!receive_first)
+          receive = dex_channel_receive (channel);
+
+        dex_clear (&channel);
+        dex_clear (&send);
+
+        g_assert_cmpuint (state.calls, ==, 0);
+        g_assert_cmpuint (state.destroyed, ==, 0);
+        ASSERT_STATUS (receive, DEX_FUTURE_STATUS_PENDING);
+
+        if (reject)
+          dex_promise_reject (promise,
+                              g_error_new_literal (G_IO_ERROR,
+                                                   G_IO_ERROR_FAILED,
+                                                   "Payload failed"));
+        else
+          dex_promise_resolve_int (promise, 42);
+
+        value = dex_await_int (g_steal_pointer (&receive), &error);
+        if (reject)
+          g_assert_error (error, G_IO_ERROR, G_IO_ERROR_FAILED);
+        else
+          {
+            g_assert_no_error (error);
+            g_assert_cmpint (value, ==, 42);
+          }
+
+        while (state.destroyed == 0)
+          g_assert_true (dex_fiber_yield (NULL));
+
+        g_assert_cmpuint (state.calls, ==, 1);
+        g_assert_cmpuint (state.destroyed, ==, 1);
+        g_clear_error (&error);
+        dex_clear (&promise);
+      }
+}
+
+static void
+test_channel_pending_payload_discard (void)
+{
+  PayloadState state = { 0 };
+  DexPromise *promise = dex_promise_new_cancellable ();
+  DexChannel *channel = dex_channel_new (0);
+  DexFuture *payload = dex_future_finally (dex_ref (promise), channel_payload_cb,
+                                          &state, channel_payload_destroy);
+  DexFuture *send = dex_channel_send (channel, payload);
+  DexFuture *receive = dex_channel_receive (channel);
+
+  dex_clear (&receive);
+  dex_clear (&send);
+  dex_clear (&channel);
+
+  while (g_main_context_pending (NULL))
+    g_main_context_iteration (NULL, FALSE);
+
+  g_assert_true (g_cancellable_is_cancelled (dex_promise_get_cancellable (promise)));
+  g_assert_cmpuint (state.calls, ==, 0);
+  g_assert_cmpuint (state.destroyed, ==, 1);
+  dex_clear (&promise);
+}
+
 static void
 test_channel_basic (void)
 {
@@ -333,6 +441,8 @@ main (int argc,
   dex_init ();
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/Dex/TestSuite/Channel/basic", test_channel_basic);
+  dex_test_add_func ("/Dex/TestSuite/Channel/pending_payload", test_channel_pending_payload);
+  g_test_add_func ("/Dex/TestSuite/Channel/pending_payload_discard", test_channel_pending_payload_discard);
   g_test_add_func ("/Dex/TestSuite/Channel/recv_first", test_channel_recv_first);
   g_test_add_func ("/Dex/TestSuite/Channel/receive_with_cancellation", test_channel_receive_with_cancellation);
   dex_test_add_func ("/Dex/TestSuite/Channel/await_cancellation_from_signal", test_channel_await_cancellation_from_signal);
