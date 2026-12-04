@@ -1,5 +1,5 @@
-libdex 1.3.alpha (unreleased)
-=============================
+libdex 1.3.alpha
+================
 
  * New DexDeferred API to start work when a future is observed, with support
    for callbacks, fibers, coroutines, threads, and thread pools
