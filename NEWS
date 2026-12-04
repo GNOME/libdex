@@ -9,17 +9,31 @@ libdex 1.3.alpha (unreleased)
    helpers, explicit shutdown, and zip, map, and filter adapters
  * New push-based DexGenerator API using DexChannel to deliver items
  * New DexTuple boxed type for the values produced by zipped generators
+ * Add dex_future_then_future(), dex_future_catch_future(), and
+   dex_future_finally_future() to sequence futures lazily without a fiber,
+   and dex_future_select() to retrieve a child result from a future set
+ * DexDeferred constructors now return DexFuture directly, making deferred
+   work easier to compose with other future APIs
  * Add dex_file_test(), dex_file_get_contents_bytes(), and
    DEX_COROUTINE_SUSPEND_FD
+ * Add dex_get_available_parallelism() for sizing parallel work and
+   dex_thread_wait_for_unsafe() for explicit blocking on scheduler threads
  * Size the Linux thread pool using CPU topology and reduce allocations for
    common semaphore and boolean-future operations
+ * Let thread pool workers start another job while a returned future is still
+   pending, and coordinate queued-job cancellation with worker startup
+ * Allow semaphores, limiters, deferred work, and disowned futures to work
+   from threads without a scheduler
  * Improve callback data lifetime and cleanup across blocks, deferred work,
    fibers, coroutines, and threads
  * Fix task group cancellation, channel payload lifetime, coroutine cleanup,
    and abandoned file descriptor cleanup
+ * Fix future-set error propagation when a child succeeds after an earlier
+   rejection
  * Improve generated D-Bus signal and char** handling, and warn on unused
    results from generated methods
- * Expand Sysprof fiber marks and add documentation and tests for the new APIs
+ * Expand Sysprof marks for fibers, coroutines, threads, and thread pool jobs,
+   and add documentation and tests for the new APIs
 
 
 libdex 1.2.1 (unreleased)
