@@ -72,6 +72,54 @@ test_task_group_cancel (void)
   dex_clear (&group);
 }
 
+typedef struct
+{
+  guint calls;
+  guint destroyed;
+} CancelState;
+
+static void
+cancel_destroy (gpointer data)
+{
+  CancelState *state = data;
+
+  state->destroyed++;
+}
+
+static DexFuture *
+cancel_block_callback (DexFuture *future,
+                       gpointer   data)
+{
+  CancelState *state = data;
+
+  state->calls++;
+  return dex_future_new_true ();
+}
+
+static void
+test_task_group_cancel_releases_children (void)
+{
+  DexTaskGroup *group = dex_task_group_new (DEX_TASK_GROUP_FLAGS_NONE);
+  DexPromise *promise = dex_promise_new ();
+  CancelState state = { 0 };
+
+  g_assert_true (dex_task_group_add (group,
+                                     dex_future_then (dex_ref (promise),
+                                                      cancel_block_callback,
+                                                      &state,
+                                                      cancel_destroy)));
+  dex_task_group_cancel (group);
+
+  while (g_main_context_pending (NULL))
+    g_main_context_iteration (NULL, FALSE);
+
+  g_assert_cmpint (state.calls, ==, 0);
+  g_assert_cmpint (state.destroyed, ==, 1);
+
+  dex_clear (&promise);
+  dex_clear (&group);
+}
+
 static void
 test_task_group_close_all_resolved (void)
 {
@@ -326,6 +374,7 @@ main (int argc, char *argv[])
   g_test_init (&argc, &argv, NULL);
 
   g_test_add_func ("/dex/task-group/cancel", test_task_group_cancel);
+  g_test_add_func ("/dex/task-group/cancel-releases-children", test_task_group_cancel_releases_children);
   g_test_add_func ("/dex/task-group/close-all-resolved", test_task_group_close_all_resolved);
   g_test_add_func ("/dex/task-group/cancel-on-error", test_task_group_cancel_on_error);
   g_test_add_func ("/dex/task-group/cancel-on-error-multiple-children", test_task_group_cancel_on_error_multiple_children);
