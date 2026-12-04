@@ -62,6 +62,7 @@ $ wine $builddir/examples/tcp-echo.exe
  * FreeBSD
  * Windows
  * Illumos
+ * Hurd
 
 ## Library Versioning
 
