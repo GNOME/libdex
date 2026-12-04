@@ -135,6 +135,8 @@ test_future_then (void)
   g_assert_cmpint (info.catch, ==, 1);
   g_assert_cmpint (info.finally, ==, 1);
   g_assert_cmpint (info.then, ==, 1);
+  while (g_main_context_pending (NULL))
+    g_main_context_iteration (NULL, FALSE);
   g_assert_cmpint (info.destroy, ==, 3);
 }
 

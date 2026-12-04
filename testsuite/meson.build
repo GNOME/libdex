@@ -45,6 +45,7 @@ testsuite = {
   'test-task-group': {},
   'test-test': {},
   'test-thread': {},
+  'test-thunk': {},
   'test-thread-pool': {},
   'test-version': {},
   'test-watch': {},
