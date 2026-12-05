@@ -234,16 +234,30 @@ dex_future_set_chain (DexFutureSet *future_set)
     }
 }
 
+static void
+dex_future_set_complete_empty (DexFutureSet *future_set)
+{
+  g_assert (DEX_IS_FUTURE_SET (future_set));
+  g_assert (future_set->n_futures == 0);
+
+  if (future_set->flags & DEX_FUTURE_SET_FLAGS_PROPAGATE_RESOLVE)
+    dex_future_complete (DEX_FUTURE (future_set),
+                         NULL,
+                         g_error_new_literal (DEX_ERROR,
+                                              DEX_ERROR_NO_RESULT,
+                                              "No futures provided"));
+  else
+    dex_future_complete (DEX_FUTURE (future_set), &success_value, NULL);
+}
+
 /**
  * dex_future_set_new: (skip)
- * @futures: (transfer none) (array length=n_futures): an array of futures to chain
+ * @futures: (transfer none) (array length=n_futures) (nullable): an array of futures to chain
  * @n_futures: number of futures
  * @flags: the flags for how the future set should resolve/reject
  *
- * Creates a new future set (also a future) which will resovle or reject
+ * Creates a new future set (also a future) which will resolve or reject
  * based on the completion from sub [class@Dex.Future].
- *
- * There must be at least 1 future provided in @futures.
  *
  * Returns: the new [class@Dex.FutureSet]
  */
@@ -254,10 +268,9 @@ dex_future_set_new (DexFuture * const *futures,
 {
   DexFutureSet *future_set;
 
-  g_return_val_if_fail (futures != NULL, NULL);
-  g_return_val_if_fail (n_futures > 0, NULL);
+  g_return_val_if_fail (futures != NULL || n_futures == 0, NULL);
   g_return_val_if_fail ((flags & DEX_FUTURE_SET_FLAGS_PROPAGATE_FIRST) == 0 ||
-                        (flags & (DEX_FUTURE_SET_FLAGS_PROPAGATE_RESOLVE|DEX_FUTURE_SET_FLAGS_PROPAGATE_REJECT)) != 0,
+                        (flags & (DEX_FUTURE_SET_FLAGS_PROPAGATE_RESOLVE | DEX_FUTURE_SET_FLAGS_PROPAGATE_REJECT)) != 0,
                         NULL);
 
   /* Setup our new DexFuture to contain the results */
@@ -269,6 +282,12 @@ dex_future_set_new (DexFuture * const *futures,
     future_set->futures = future_set->embedded;
   else
     future_set->futures = g_new0 (DexFuture *, n_futures);
+
+  if (n_futures == 0)
+    {
+      dex_future_set_complete_empty (future_set);
+      return future_set;
+    }
 
   /* Ref all futures before potentially calling out to chain them */
   for (guint i = 0; i < n_futures; i++)
@@ -288,14 +307,20 @@ dex_future_set_new_va (DexFuture         *first_future,
   DexFuture *future = first_future;
   guint capacity = 8;
 
-  g_return_val_if_fail (DEX_IS_FUTURE (first_future), NULL);
+  g_return_val_if_fail (first_future == NULL || DEX_IS_FUTURE (first_future), NULL);
   g_return_val_if_fail ((flags & DEX_FUTURE_SET_FLAGS_PROPAGATE_FIRST) == 0 ||
-                        (flags & (DEX_FUTURE_SET_FLAGS_PROPAGATE_RESOLVE|DEX_FUTURE_SET_FLAGS_PROPAGATE_REJECT)) != 0,
+                        (flags & (DEX_FUTURE_SET_FLAGS_PROPAGATE_RESOLVE | DEX_FUTURE_SET_FLAGS_PROPAGATE_REJECT)) != 0,
                         NULL);
 
   future_set = (DexFutureSet *)dex_object_create_instance (DEX_TYPE_FUTURE_SET);
   future_set->flags = flags;
   future_set->futures = future_set->embedded;
+
+  if (first_future == NULL)
+    {
+      dex_future_set_complete_empty (future_set);
+      return future_set;
+    }
 
   g_assert (capacity > G_N_ELEMENTS (future_set->embedded));
 

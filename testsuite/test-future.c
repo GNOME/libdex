@@ -608,6 +608,50 @@ test_future_set_any_preresolved (void)
   dex_unref (future);
 }
 
+static void
+assert_empty_future_set (DexFuture *future,
+                         gboolean   resolves)
+{
+  const GValue *value;
+  GError *error = NULL;
+
+  g_assert_true (DEX_IS_FUTURE_SET (future));
+  g_assert_cmpuint (dex_future_set_get_size (DEX_FUTURE_SET (future)), ==, 0);
+
+  value = dex_future_get_value (future, &error);
+
+  if (resolves)
+    {
+      ASSERT_STATUS (future, DEX_FUTURE_STATUS_RESOLVED);
+      g_assert_no_error (error);
+      g_assert_nonnull (value);
+      g_assert_true (G_VALUE_HOLDS_BOOLEAN (value));
+      g_assert_true (g_value_get_boolean (value));
+    }
+  else
+    {
+      ASSERT_STATUS (future, DEX_FUTURE_STATUS_REJECTED);
+      g_assert_null (value);
+      g_assert_error (error, DEX_ERROR, DEX_ERROR_NO_RESULT);
+    }
+
+  g_clear_error (&error);
+  dex_unref (future);
+}
+
+static void
+test_future_set_empty (void)
+{
+  assert_empty_future_set (dex_future_all (NULL, NULL), TRUE);
+  assert_empty_future_set (dex_future_allv (NULL, 0), TRUE);
+  assert_empty_future_set (dex_future_all_race (NULL, NULL), TRUE);
+  assert_empty_future_set (dex_future_all_racev (NULL, 0), TRUE);
+  assert_empty_future_set (dex_future_any (NULL, NULL), FALSE);
+  assert_empty_future_set (dex_future_anyv (NULL, 0), FALSE);
+  assert_empty_future_set (dex_future_first (NULL, NULL), FALSE);
+  assert_empty_future_set (dex_future_firstv (NULL, 0), FALSE);
+}
+
 typedef struct
 {
   guint calls;
@@ -1454,6 +1498,7 @@ main (int   argc,
   g_test_add_func ("/Dex/TestSuite/Future/first_preresolved", test_future_set_first_preresolved);
   g_test_add_func ("/Dex/TestSuite/Future/all_race_preresolved", test_future_set_all_race_preresolved);
   g_test_add_func ("/Dex/TestSuite/Future/any_preresolved", test_future_set_any_preresolved);
+  g_test_add_func ("/Dex/TestSuite/Future/empty", test_future_set_empty);
   dex_test_add_func ("/Dex/TestSuite/Future/deferred_race", test_future_set_deferred);
   g_test_add_func ("/Dex/TestSuite/Future/eager_other_observer", test_future_set_eager_other_observer);
   g_test_add_func ("/Dex/TestSuite/Future/all_preresolved", test_future_set_all_preresolved);

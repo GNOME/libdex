@@ -764,7 +764,7 @@ DexFuture *
 
 /**
  * dex_future_all: (constructor)
- * @first_future: (transfer full): a [class@Dex.Future]
+ * @first_future: (transfer full) (nullable): a [class@Dex.Future], or %NULL for an empty set
  * @...: a %NULL terminated list of futures
  *
  * Creates a new [class@Dex.Future] that will resolve or reject when all futures
@@ -773,6 +773,7 @@ DexFuture *
  * This method will return a [class@Dex.FutureSet] which provides API to get
  * the exact values of the dependent futures. The value of the future
  * if resolved will be a %G_TYPE_BOOLEAN of %TRUE.
+ * An empty set resolves to %TRUE.
  *
  * Returns: (transfer full) (type DexFuture): a [class@Dex.FutureSet]
  */
@@ -792,13 +793,14 @@ DexFuture *
 
 /**
  * dex_future_any: (constructor)
- * @first_future: (transfer full): a [class@Dex.Future]
+ * @first_future: (transfer full) (nullable): a [class@Dex.Future], or %NULL for an empty set
  * @...: a %NULL terminated list of futures
  *
  * Creates a new [class@Dex.Future] that will resolve when any dependent future
  * resolves, providing the same result as the resolved future.
  *
  * If no futures resolve, then the future will reject.
+ * An empty set rejects with %DEX_ERROR_NO_RESULT.
  *
  * Returns: (transfer full) (type DexFuture): a [class@Dex.FutureSet]
  */
@@ -820,19 +822,21 @@ DexFuture *
 
 /**
  * dex_future_all_race: (constructor)
- * @first_future: (transfer full): a [class@Dex.Future]
+ * @first_future: (transfer full) (nullable): a [class@Dex.Future], or %NULL for an empty set
  * @...: a %NULL terminated list of futures
  *
  * Creates a new [class@Dex.Future] that will resolve when all futures resolve
  * or reject as soon as the first future rejects.
  *
  * This method will return a [class@Dex.FutureSet] which provides API to get
- * the exact values of the dependent futures. The value of the future
- * will be propagated from the resolved or rejected future.
+ * the exact values of the dependent futures. On success, the value of the
+ * future is a %G_TYPE_BOOLEAN of %TRUE. On failure, the rejecting future's
+ * error is propagated.
  *
  * Since the futures race to complete, some futures retrieved with the
  * [method@Dex.FutureSet.get_future_at] API will still be
  * %DEX_FUTURE_STATUS_PENDING.
+ * An empty set resolves to %TRUE.
  *
  * Returns: (transfer full) (type DexFuture): a [class@Dex.FutureSet]
  */
@@ -854,11 +858,12 @@ DexFuture *
 
 /**
  * dex_future_first: (constructor)
- * @first_future: (transfer full): a [class@Dex.Future]
+ * @first_future: (transfer full) (nullable): a [class@Dex.Future], or %NULL for an empty set
  * @...: a %NULL terminated list of futures
  *
  * Creates a new [class@Dex.Future] that resolves or rejects as soon as the
  * first dependent future resolves or rejects, sharing the same result.
+ * An empty set rejects with %DEX_ERROR_NO_RESULT.
  *
  * Returns: (transfer full) (type DexFuture): a [class@Dex.FutureSet]
  */
@@ -881,11 +886,12 @@ DexFuture *
 
 /**
  * dex_future_firstv: (rename-to dex_future_first) (constructor)
- * @futures: (array length=n_futures) (transfer none): an array of futures
+ * @futures: (array length=n_futures) (transfer none) (nullable): an array of futures, or %NULL if empty
  * @n_futures: the number of futures
  *
  * Creates a new [class@Dex.Future] that resolves or rejects as soon as the
  * first dependent future resolves or rejects, sharing the same result.
+ * An empty set rejects with %DEX_ERROR_NO_RESULT.
  *
  * Returns: (transfer full): a [class@Dex.Future]
  */
@@ -993,12 +999,13 @@ DexFuture *
 
 /**
  * dex_future_anyv: (rename-to dex_future_any) (constructor)
- * @futures: (array length=n_futures) (transfer none): an array of futures
+ * @futures: (array length=n_futures) (transfer none) (nullable): an array of futures, or %NULL if empty
  * @n_futures: the number of futures
  *
  * Creates a new [class@Dex.Future] that resolves when the first future resolves.
  *
  * If all futures reject, then the [class@Dex.Future] returned will also reject.
+ * An empty set rejects with %DEX_ERROR_NO_RESULT.
  *
  * Returns: (transfer full): a [class@Dex.Future]
  */
@@ -1013,12 +1020,13 @@ DexFuture *
 
 /**
  * dex_future_all_racev: (rename-to dex_future_all_race) (constructor)
- * @futures: (array length=n_futures) (transfer none): an array of futures
+ * @futures: (array length=n_futures) (transfer none) (nullable): an array of futures, or %NULL if empty
  * @n_futures: the number of futures
  *
  * Creates a new [class@Dex.Future] that resolves when all futures resolve.
  *
  * If any future rejects, the resulting [class@Dex.Future] also rejects immediately.
+ * An empty set resolves to %TRUE.
  *
  * Returns: (transfer full): a [class@Dex.Future]
  */
@@ -1033,13 +1041,14 @@ DexFuture *
 
 /**
  * dex_future_allv: (rename-to dex_future_all) (constructor)
- * @futures: (array length=n_futures) (transfer none): an array of futures
+ * @futures: (array length=n_futures) (transfer none) (nullable): an array of futures, or %NULL if empty
  * @n_futures: the number of futures
  *
  * Creates a new [class@Dex.Future] that resolves when all futures resolve.
  *
  * The resulting [class@Dex.Future] will not resolve or reject until all futures
  * have either resolved or rejected.
+ * An empty set resolves to %TRUE.
  *
  * Returns: (transfer full): a [class@Dex.Future]
  */

@@ -166,6 +166,9 @@ Choose a set by which completion should decide its outcome:
 | [ctor@Dex.Future.any] | Resolves with the first successful result; rejects if every input rejects. |
 | [ctor@Dex.Future.first] | Completes with the first input to resolve or reject. |
 
+For an empty set, `all` and `all_race` resolve to `TRUE` with zero sub futures.
+`any` and `first` reject with `DEX_ERROR_NO_RESULT`.
+
 Creating a set observes its inputs. A racing set may skip an unobserved lazy
 input if another input has already determined the result.
 
