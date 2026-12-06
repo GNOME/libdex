@@ -181,6 +181,39 @@ test_timeout (void)
 }
 
 static void
+test_future_with_cancellable_cancels (void)
+{
+  GCancellable *cancellable = g_cancellable_new ();
+  DexPromise *promise = dex_promise_new_cancellable ();
+  DexFuture *future = NULL;
+  GError *error = NULL;
+
+  future = dex_future_with_cancellable (dex_ref (promise), cancellable);
+  g_cancellable_cancel (cancellable);
+  g_assert_null (dex_future_get_value (future, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+  g_assert_true (g_cancellable_is_cancelled (dex_promise_get_cancellable (promise)));
+
+  g_clear_error (&error);
+  dex_clear (&future);
+  dex_clear (&promise);
+  g_clear_object (&cancellable);
+}
+
+static void
+test_future_with_cancellable_null (void)
+{
+  DexFuture *future = dex_future_new_for_int (42);
+  DexFuture *wrapped = NULL;
+
+  wrapped = dex_future_with_cancellable (dex_ref (future), NULL);
+  g_assert_true (wrapped == future);
+
+  dex_clear (&wrapped);
+  dex_clear (&future);
+}
+
+static void
 test_future_with_timeout_resolves (void)
 {
   GError * error = NULL;
@@ -1512,6 +1545,8 @@ main (int   argc,
   g_test_add_func ("/Dex/TestSuite/Promise/new", test_promise_new);
   g_test_add_func ("/Dex/TestSuite/Promise/resolve", test_promise_resolve);
   g_test_add_func ("/Dex/TestSuite/Timeout/timed-out", test_timeout);
+  g_test_add_func ("/Dex/TestSuite/Future/with-cancellable/cancels", test_future_with_cancellable_cancels);
+  g_test_add_func ("/Dex/TestSuite/Future/with-cancellable/null", test_future_with_cancellable_null);
   g_test_add_func ("/Dex/TestSuite/Future/with-timeout/resolves",
                    test_future_with_timeout_resolves);
   g_test_add_func ("/Dex/TestSuite/Future/with-timeout/rejects", test_future_with_timeout_rejects);

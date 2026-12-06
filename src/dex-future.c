@@ -24,6 +24,7 @@
 #include <gio/gio.h>
 
 #include "dex-block-private.h"
+#include "dex-cancellable.h"
 #include "dex-disowned-private.h"
 #include "dex-fd-private.h"
 #include "dex-error.h"
@@ -903,6 +904,40 @@ DexFuture *
                                          (DEX_FUTURE_SET_FLAGS_PROPAGATE_FIRST |
                                           DEX_FUTURE_SET_FLAGS_PROPAGATE_RESOLVE |
                                           DEX_FUTURE_SET_FLAGS_PROPAGATE_REJECT)));
+}
+
+/**
+ * dex_future_with_cancellable: (constructor)
+ * @future: (transfer full): a future
+ * @cancellable: (nullable): an external cancellation source
+ *
+ * Returns a future that completes with @future or rejects when @cancellable
+ * is cancelled, whichever happens first. Cancellation rejects with
+ * %G_IO_ERROR_CANCELLED and discards the dependency on @future. Other
+ * dependents of @future continue to observe it normally.
+ *
+ * If @future is already complete, its result is preserved even if
+ * @cancellable is already cancelled. If @cancellable is %NULL, @future
+ * is returned directly.
+ *
+ * This bridges a [class@Gio.Cancellable] lifetime into a future chain.
+ * Completing or discarding the returned future does not cancel @cancellable.
+ *
+ * Returns: (transfer full): a future with external cancellation
+ */
+DexFuture *
+(dex_future_with_cancellable) (DexFuture    *future,
+                               GCancellable *cancellable)
+{
+  dex_return_error_if_fail (DEX_IS_FUTURE (future));
+  dex_return_error_if_fail (cancellable == NULL || G_IS_CANCELLABLE (cancellable));
+
+  if (cancellable == NULL)
+    return future;
+
+  return dex_future_first (future,
+                           dex_cancellable_new_from_cancellable (cancellable),
+                           NULL);
 }
 
 /**

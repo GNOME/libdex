@@ -25,6 +25,8 @@
 # error "Only <libdex.h> can be included directly."
 #endif
 
+#include <gio/gio.h>
+
 #include "dex-enums.h"
 #include "dex-object.h"
 
@@ -184,6 +186,9 @@ DexFuture       *dex_future_firstv               (DexFuture * const  *futures,
 DEX_AVAILABLE_IN_1_3
 DexFuture       *dex_future_select               (DexFuture          *future,
                                                   guint               position) G_GNUC_WARN_UNUSED_RESULT;
+DEX_AVAILABLE_IN_1_3
+DexFuture       *dex_future_with_cancellable     (DexFuture          *future,
+                                                  GCancellable       *cancellable) G_GNUC_WARN_UNUSED_RESULT;
 DEX_AVAILABLE_IN_1_2
 DexFuture       *dex_future_with_timeout_seconds (DexFuture          *future,
                                                   int                 seconds) G_GNUC_WARN_UNUSED_RESULT;
@@ -276,6 +281,7 @@ gpointer         dex_await_object                (DexFuture          *future,
 # define dex_future_first(...) _DEX_FUTURE_NEW(first, __VA_ARGS__)
 # define dex_future_firstv(...) _DEX_FUTURE_NEW(firstv, __VA_ARGS__)
 # define dex_future_select(...) _DEX_FUTURE_NEW(select, __VA_ARGS__)
+# define dex_future_with_cancellable(...) _DEX_FUTURE_NEW(with_cancellable, __VA_ARGS__)
 # define dex_future_with_timeout_seconds(...) _DEX_FUTURE_NEW(with_timeout_seconds, __VA_ARGS__)
 # define dex_future_with_timeout_msec(...) _DEX_FUTURE_NEW(with_timeout_msec, __VA_ARGS__)
 # define dex_future_with_timeout(...) _DEX_FUTURE_NEW(with_timeout, __VA_ARGS__)
