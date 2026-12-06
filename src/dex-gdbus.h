@@ -99,6 +99,14 @@ DexFuture *dex_dbus_connection_send_message_with_reply (GDBusConnection         
                                                         GDBusSendMessageFlags     flags,
                                                         int                       timeout_msec,
                                                         guint32                  *out_serial) G_GNUC_WARN_UNUSED_RESULT;
+DEX_AVAILABLE_IN_1_3
+DexFuture *dex_dbus_proxy_new                          (GDBusConnection        *connection,
+                                                        GDBusProxyFlags         flags,
+                                                        GDBusInterfaceInfo     *info,
+                                                        const char             *name,
+                                                        const char             *object_path,
+                                                        const char             *interface_name) G_GNUC_WARN_UNUSED_RESULT;
+
 #ifdef G_OS_UNIX
 DEX_AVAILABLE_IN_ALL
 DexFuture *dex_dbus_connection_call_with_unix_fd_list  (GDBusConnection          *connection,

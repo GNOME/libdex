@@ -244,6 +244,72 @@ create_async_pair (const char *name)
 }
 
 static void
+dex_dbus_proxy_new_cb (GObject      *object,
+                       GAsyncResult *result,
+                       gpointer      user_data)
+{
+  DexPromise *promise = user_data;
+  GDBusProxy *proxy;
+  GError *error = NULL;
+
+  proxy = g_dbus_proxy_new_finish (result, &error);
+
+  if (proxy != NULL)
+    dex_promise_resolve_object (promise, proxy);
+  else
+    dex_promise_reject (promise, error);
+
+  dex_unref (promise);
+}
+
+/**
+ * dex_dbus_proxy_new:
+ * @connection: a [class@Gio.DBusConnection]
+ * @flags: flags controlling proxy initialization
+ * @info: (nullable): expected interface information, or %NULL
+ * @name: (nullable): a unique or well-known bus name, or %NULL for a peer connection
+ * @object_path: the remote object's path
+ * @interface_name: the remote interface's name
+ *
+ * Creates and asynchronously initializes a [class@Gio.DBusProxy].
+ *
+ * The future completes after the proxy has loaded its initial properties
+ * and connected its signals, as requested by @flags. Discarding the last
+ * dependent cancels initialization.
+ *
+ * Returns: (transfer full): a future resolving to a [class@Gio.DBusProxy]
+ */
+DexFuture *
+dex_dbus_proxy_new (GDBusConnection    *connection,
+                    GDBusProxyFlags     flags,
+                    GDBusInterfaceInfo *info,
+                    const char         *name,
+                    const char         *object_path,
+                    const char         *interface_name)
+{
+  DexPromise *promise;
+
+  dex_return_error_if_fail (G_IS_DBUS_CONNECTION (connection));
+  dex_return_error_if_fail (name == NULL || g_dbus_is_name (name));
+  dex_return_error_if_fail (object_path != NULL && g_variant_is_object_path (object_path));
+  dex_return_error_if_fail (interface_name != NULL && g_dbus_is_interface_name (interface_name));
+
+  promise = dex_promise_new_cancellable ();
+  dex_future_set_static_name (DEX_FUTURE (promise), G_STRFUNC);
+  g_dbus_proxy_new (connection,
+                    flags,
+                    info,
+                    name,
+                    object_path,
+                    interface_name,
+                    dex_promise_get_cancellable (promise),
+                    dex_dbus_proxy_new_cb,
+                    dex_ref (promise));
+
+  return DEX_FUTURE (promise);
+}
+
+static void
 dex_dbus_connection_send_message_with_reply_cb (GObject      *object,
                                                 GAsyncResult *result,
                                                 gpointer      user_data)

@@ -1073,6 +1073,29 @@ test_gdbus_fiber_service (void)
   stop_foo_service (foo_service);
 }
 
+static void
+test_gdbus_generic_proxy (void)
+{
+  GDBusConnection *connection = NULL;
+  GDBusProxy *proxy = NULL;
+  GError *error = NULL;
+
+  connection = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, &error);
+  g_assert_no_error (error);
+  proxy = dex_await_object (dex_dbus_proxy_new (connection,
+                                                G_DBUS_PROXY_FLAGS_NONE,
+                                                NULL,
+                                                "org.freedesktop.DBus",
+                                                "/org/freedesktop/DBus",
+                                                "org.freedesktop.DBus"),
+                            &error);
+  g_assert_no_error (error);
+  g_assert_true (G_IS_DBUS_PROXY (proxy));
+
+  g_clear_object (&proxy);
+  g_clear_object (&connection);
+}
+
 int
 main (int argc,
       char *argv[])
@@ -1081,6 +1104,7 @@ main (int argc,
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/Dex/TestSuite/GDBus/signal/arrays", test_gdbus_signal_arrays);
   g_test_add_func ("/Dex/TestSuite/GDBus/proxy/create", test_gdbus_proxy_create);
+  dex_test_add_func ("/Dex/TestSuite/GDBus/proxy/generic", test_gdbus_generic_proxy);
   g_test_add_func ("/Dex/TestSuite/GDBus/method_call/simple", test_gdbus_method_call_simple);
   g_test_add_func ("/Dex/TestSuite/GDBus/method_call/result", test_gdbus_method_call_result);
   g_test_add_func ("/Dex/TestSuite/GDBus/method_call/cancel", test_gdbus_method_call_cancel);
