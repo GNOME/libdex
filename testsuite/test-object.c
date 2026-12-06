@@ -725,6 +725,37 @@ test_object_set_object (void)
 }
 
 static void
+test_object_take_object (void)
+{
+  TestObject *object1;
+  TestObject *object2;
+  TestObject *held = NULL;
+
+  finalize_count = 0;
+
+  g_assert_false (dex_take_object (&held, NULL));
+
+  object1 = test_object_new ();
+  g_assert_true (dex_take_object (&held, object1));
+  g_assert_true (held == object1);
+  g_assert_cmpint (DEX_OBJECT (held)->ref_count, ==, 1);
+
+  g_assert_false (dex_take_object (&held, dex_ref (held)));
+  g_assert_true (held == object1);
+  g_assert_cmpint (DEX_OBJECT (held)->ref_count, ==, 1);
+
+  object2 = test_object_new ();
+  g_assert_true (dex_take_object (&held, object2));
+  g_assert_true (held == object2);
+  g_assert_cmpint (finalize_count, ==, 1);
+  g_assert_cmpint (DEX_OBJECT (held)->ref_count, ==, 1);
+
+  g_assert_true (dex_take_object (&held, NULL));
+  g_assert_null (held);
+  g_assert_cmpint (finalize_count, ==, 2);
+}
+
+static void
 test_object_property (void)
 {
   GObject * object = NULL;
@@ -767,6 +798,7 @@ main (int   argc,
   g_test_init (&argc, &argv, NULL);
   g_test_add_func ("/Dex/TestSuite/Object/basic", test_object_basic);
   g_test_add_func ("/Dex/TestSuite/Object/set-object", test_object_set_object);
+  g_test_add_func ("/Dex/TestSuite/Object/take-object", test_object_take_object);
   g_test_add_func ("/Dex/TestSuite/Object/property", test_object_property);
   g_test_add_func ("/Dex/TestSuite/WeakRef/single-threaded", test_weak_ref_st);
   g_test_add_func ("/Dex/TestSuite/WeakRef/retarget", test_weak_ref_retarget);

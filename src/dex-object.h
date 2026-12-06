@@ -93,6 +93,43 @@ dex_set_object (DexObject **object_ptr,
   (0 ? *(object_ptr) = (new_object), FALSE : \
    (dex_set_object) ((DexObject **) (object_ptr), (DexObject *) (new_object)))
 #endif
+
+static inline gboolean
+dex_take_object (DexObject **object_ptr,
+                 DexObject  *new_object)
+{
+  DexObject *old_object = *object_ptr;
+
+  if (old_object == new_object)
+    {
+      if (new_object != NULL)
+        dex_unref (new_object);
+
+      return FALSE;
+    }
+
+  *object_ptr = new_object;
+
+  if (old_object != NULL)
+    dex_unref (old_object);
+
+  return TRUE;
+}
+
+#if defined(__GNUC__)
+# define dex_take_object(object_ptr, new_object) \
+  (G_GNUC_EXTENSION ({ \
+    G_STATIC_ASSERT (sizeof *(object_ptr) == sizeof (new_object)); \
+    union { char *in; DexObject **out; } _object_ptr; \
+    _object_ptr.in = (char *) (object_ptr); \
+    (void) (0 ? *(object_ptr) = (new_object), FALSE : FALSE); \
+    (dex_take_object) (_object_ptr.out, (DexObject *) new_object); \
+  }))
+#else
+# define dex_take_object(object_ptr, new_object) \
+  (0 ? *(object_ptr) = (new_object), FALSE : \
+   (dex_take_object) ((DexObject **) (object_ptr), (DexObject *) (new_object)))
+#endif
 #endif
 
 DEX_AVAILABLE_IN_ALL
