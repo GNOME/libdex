@@ -114,6 +114,8 @@ DEX_AVAILABLE_IN_ALL
 DexFuture       *dex_future_new_for_pointer      (gpointer            pointer) G_GNUC_WARN_UNUSED_RESULT;
 DEX_AVAILABLE_IN_ALL
 DexFuture       *dex_future_new_for_object       (gpointer            value) G_GNUC_WARN_UNUSED_RESULT;
+DEX_AVAILABLE_IN_1_3
+DexFuture       *dex_future_new_for_weak_object  (gpointer            value) G_GNUC_WARN_UNUSED_RESULT;
 DEX_AVAILABLE_IN_ALL
 DexFuture       *dex_future_new_take_object      (gpointer            value) G_GNUC_WARN_UNUSED_RESULT;
 DEX_AVAILABLE_IN_1_3
@@ -294,6 +296,7 @@ gpointer         dex_await_object                (DexFuture          *future,
 # define dex_future_new_take_variant(...) _DEX_FUTURE_NEW(new_take_variant, __VA_ARGS__)
 # define dex_future_new_take_boxed(...) _DEX_FUTURE_NEW(new_take_boxed, __VA_ARGS__)
 # define dex_future_new_for_object(...) _DEX_FUTURE_NEW(new_for_object, __VA_ARGS__)
+# define dex_future_new_for_weak_object(...) _DEX_FUTURE_NEW(new_for_weak_object, __VA_ARGS__)
 # define dex_future_new_take_object(...) _DEX_FUTURE_NEW(new_take_object, __VA_ARGS__)
 # define dex_future_new_for_pointer(...) _DEX_FUTURE_NEW(new_for_pointer, __VA_ARGS__)
 #endif

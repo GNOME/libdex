@@ -1455,6 +1455,43 @@ test_then_callback_returns_null (void)
   g_main_loop_unref (main_loop);
 }
 
+static void
+test_future_weak_object (void)
+{
+  GObject *object = g_object_new (G_TYPE_OBJECT, NULL);
+  DexFuture *future = dex_future_new_for_weak_object (object);
+  GObject *result;
+  GError *error = NULL;
+
+  g_object_unref (object);
+  g_assert_true (dex_future_is_pending (future));
+
+  result = dex_await_object (future, &error);
+  g_assert_null (result);
+  g_assert_error (error, DEX_ERROR, DEX_ERROR_OBJECT_DISPOSED);
+
+  g_clear_error (&error);
+}
+
+static void
+test_future_weak_object_catch (void)
+{
+  GObject *object = g_object_new (G_TYPE_OBJECT, NULL);
+  GObject *result;
+  GError *error = NULL;
+
+  result = dex_await_object (dex_future_catch_future (dex_future_new_reject (DEX_ERROR,
+                                                                             DEX_ERROR_TIMED_OUT,
+                                                                             "Timed out"),
+                                                      dex_future_new_for_weak_object (object)),
+                             &error);
+  g_assert_no_error (error);
+  g_assert_true (result == object);
+
+  g_object_unref (result);
+  g_object_unref (object);
+}
+
 int
 main (int   argc,
       char *argv[])
@@ -1465,6 +1502,8 @@ main (int   argc,
   g_test_add_func ("/Dex/TestSuite/Block/then", test_future_then);
   g_test_add_func ("/Dex/TestSuite/Cancellable/cancel", test_cancellable_cancel);
   g_test_add_func ("/Dex/TestSuite/StaticFuture/new", test_static_future_new);
+  dex_test_add_func ("/Dex/TestSuite/Future/weak-object/dead", test_future_weak_object);
+  dex_test_add_func ("/Dex/TestSuite/Future/weak-object/catch", test_future_weak_object_catch);
   g_test_add_func ("/Dex/TestSuite/StaticFuture/boolean-cache", test_boolean_future_cache);
   g_test_add_func ("/Dex/TestSuite/Promise/type", test_promise_type);
 #if !defined (_MSC_VER) && !defined (__clang__)

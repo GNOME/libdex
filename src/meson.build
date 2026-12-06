@@ -20,6 +20,7 @@ libdex_sources = [
   'dex-file.c',
   'dex-coroutine.c',
   'dex-future.c',
+  'dex-future-weak-object.c',
   'dex-future-list-model.c',
   'dex-future-select.c',
   'dex-gate.c',
