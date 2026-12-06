@@ -1,6 +1,10 @@
 libdex 1.3.beta (unreleased)
 ============================
 
+ * New dex_future_with_cancellable() helper to wrap a future with a
+   GCancellable and reject when cancelled
+ * New dex_dbus_proxy_new() wrapper for asynchronous GDBusProxy creation,
+   with cancellation when the future is discarded
  * New dex_take_object() helper to replace a DexObject pointer while taking
    ownership of the new object
  * New dex_future_new_for_weak_object() which creates a future that will
