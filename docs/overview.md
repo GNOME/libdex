@@ -107,6 +107,16 @@ Use [ctor@Dex.Future.then], [ctor@Dex.Future.catch], and
 [ctor@Dex.Future.finally] to do typical try/catch/finally semantics. Each
 of these return a new [class@Dex.Future] that may be further acted upon.
 
+## Cancellation
+
+Discarding a future is a request, not a preemption. Cancellation can prevent
+work that has not started from starting, but running work is never interrupted;
+each future type decides how to respond to being discarded, if at all.
+
+Therefore, do not rely on cancellation to guard the lifetime of data passed
+into fibers or callbacks. Keep it alive with a reference the work owns, or
+use a `GWeakRef` re-checked after every resumption.
+
 ## Disowning Futures
 
 When a future is no longer needed and unref'd, it will notify the futures it

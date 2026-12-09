@@ -149,7 +149,8 @@ DEX_DEFINE_CLOSURE_TYPE (WatchState, watch_state,
 ## Cleanup And Cancellation
 
 Like all `DexFuture` values, coroutines follow normal ownership and cancellation
-rules.
+rules. Discarding is advisory; see
+[Cancellation](overview.html#cancellation) for the general rules.
 
 * Discarding a coroutine rejects its future with `DEX_ERROR_FIBER_CANCELLED`.
 * Cancellation does not resume the coroutine. State is kept alive until any

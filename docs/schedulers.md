@@ -82,6 +82,12 @@ See [Coroutines](coroutines.html) for more guidance.
 
 Fibers may be cancelled if the fiber has been discarded by all futures awaiting completion.
 Fibers will always exit through a natural exit point such as a pending "await".
-All attempts to await will reject with error once a fiber has been cancelled.
+
+Discarding is advisory; see
+[Cancellation](overview.html#cancellation) for the general rules. Cancelling a
+fiber does not immediately reject its future.
+The fiber observes the cancellation through an await rejecting with
+[error@Dex.Error.FIBER_CANCELLED], and its future completes only when the
+fiber exits, with whatever the fiber function returns.
 
 If you want to ignore cancellation of fibers, use [method@Dex.Future.disown] on the fiber after creation.
