@@ -88,6 +88,25 @@ static void dex_task_group_discard            (DexFuture    *future);
 
 static const GError *static_cancelled;
 
+static void
+dex_task_group_complete (DexTaskGroup *group,
+                         const GValue *value,
+                         GError       *error)
+{
+  g_assert (DEX_IS_TASK_GROUP (group));
+
+  dex_object_lock (group);
+
+  if (group->explicitly_cancelled)
+    {
+      value = NULL;
+      g_clear_error (&error);
+      error = g_error_copy (static_cancelled);
+    }
+
+  _dex_future_complete_and_unlock (DEX_FUTURE (group), value, error);
+}
+
 static GPtrArray *
 dex_task_group_ref_children (DexTaskGroup *group)
 {
@@ -196,7 +215,7 @@ dex_task_group_propagate (DexFuture *future,
           GValue value = G_VALUE_INIT;
           g_value_init (&value, G_TYPE_BOOLEAN);
           g_value_set_boolean (&value, TRUE);
-          dex_future_complete (future, &value, NULL);
+          dex_task_group_complete (group, &value, NULL);
           g_value_unset (&value);
         }
       else
@@ -205,7 +224,7 @@ dex_task_group_propagate (DexFuture *future,
             error = g_error_new_literal (DEX_ERROR,
                                          DEX_ERROR_DEPENDENCY_FAILED,
                                          "One or more task group children failed");
-          dex_future_complete (future, NULL, g_steal_pointer (&error));
+          dex_task_group_complete (group, NULL, g_steal_pointer (&error));
         }
     }
 
@@ -396,11 +415,11 @@ dex_task_group_close (DexTaskGroup *group)
           GValue value = G_VALUE_INIT;
           g_value_init (&value, G_TYPE_BOOLEAN);
           g_value_set_boolean (&value, TRUE);
-          dex_future_complete (DEX_FUTURE (group), &value, NULL);
+          dex_task_group_complete (group, &value, NULL);
           g_value_unset (&value);
         }
       else
-        dex_future_complete (DEX_FUTURE (group), NULL, g_steal_pointer (&error));
+        dex_task_group_complete (group, NULL, g_steal_pointer (&error));
     }
 
   return DEX_FUTURE (dex_ref (group));

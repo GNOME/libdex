@@ -169,13 +169,25 @@ dex_future_complete (DexFuture    *future,
                      const GValue *resolved,
                      GError       *rejected)
 {
-  GQueue queue = G_QUEUE_INIT;
-
   g_return_if_fail (DEX_IS_FUTURE (future));
   g_return_if_fail (resolved != NULL || rejected != NULL);
   g_return_if_fail (resolved == NULL || G_IS_VALUE (resolved));
 
   dex_object_lock (DEX_OBJECT (future));
+  _dex_future_complete_and_unlock (future, resolved, rejected);
+}
+
+void
+_dex_future_complete_and_unlock (DexFuture    *future,
+                                 const GValue *resolved,
+                                 GError       *rejected)
+{
+  GQueue queue = G_QUEUE_INIT;
+
+  g_assert (DEX_IS_FUTURE (future));
+  g_assert (resolved != NULL || rejected != NULL);
+  g_assert (resolved == NULL || G_IS_VALUE (resolved));
+
   if (future->status == DEX_FUTURE_STATUS_PENDING)
     {
       if (resolved != NULL)

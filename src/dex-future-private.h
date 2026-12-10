@@ -83,4 +83,8 @@ const GValue *dex_await_borrowed        (DexFuture     *future,
 void          dex_future_disown_full    (DexFuture     *future,
                                          DexScheduler  *scheduler);
 
+void _dex_future_complete_and_unlock (DexFuture    *future,
+                                      const GValue *value,
+                                      GError       *error);
+
 G_END_DECLS
