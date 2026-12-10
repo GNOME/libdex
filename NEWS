@@ -9,8 +9,13 @@ libdex 1.3.beta (unreleased)
    ownership of the new object
  * New dex_future_new_for_weak_object() which creates a future that will
    resolve to a GObject once observed or reject with error. Meant to be
-   used in situations where you chain observeration with a DexGate or
+   used in situations where you chain observation with a DexGate or
    similar.
+ * Task groups now wait for their children to finish after cancellation,
+   preserving the first child error for cancel-on-error groups and reporting
+   cancellation for explicitly cancelled groups
+ * Fibers cancelled by a task group now observe cancellation at a suspension
+   point and complete through their normal return path
 
 libdex 1.3.alpha
 ================
