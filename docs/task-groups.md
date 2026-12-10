@@ -8,7 +8,7 @@ Task groups track existing [class@Dex.Future] instances as a synthetic scope.
 The task group can track various futures and then be closed. If the task
 group is cancelled, all tasks within the group are cancelled.
 
-Tasks groups can be composed of additional task groups as they are themselves a
+Task groups can contain other task groups because each group is also a
 [class@Dex.Future].
 
 ## Core Rules
@@ -21,18 +21,13 @@ Tasks groups can be composed of additional task groups as they are themselves a
 
 ## Cancellation
 
-Task group cancellation is stronger than ordinary discard-driven cancellation.
+Cancelling a task group requests cancellation of its children, including
+children that have other observers. The group waits for them to finish before
+it completes with a cancellation error.
 
-Libdex futures already use discard as an escape hatch when the last observer
-goes away. That remains unchanged. A task group can also force cancellation of
-its tracked futures even if they are still referenced elsewhere.
-
-To make this safe, futures that are cancelled by a task group are completed
-with cancellation before any later resolve/reject attempt can take effect.
-Subsequent completion attempts are ignored.
-
-This is the mechanism that lets child code keep running briefly without being
-able to resurrect a cancelled future.
+Fibers receive the request at a suspension point and still run their cleanup
+before their futures complete. A fiber's future keeps the result returned by
+its function. Other futures may reject immediately when cancelled.
 
 ## Disowning Futures
 

@@ -18,6 +18,148 @@ typedef struct
   int destroyed;
 } DeferredCancelState;
 
+typedef struct
+{
+  DexPromise *gate;
+  GObject *resource;
+  gboolean entered;
+} FiberCancelState;
+
+static DexFuture *
+cancelled_fiber (gpointer data)
+{
+  FiberCancelState *state = data;
+  GObject *resource = g_object_new (G_TYPE_OBJECT, NULL);
+  GError *error = NULL;
+
+  state->resource = resource;
+  g_object_add_weak_pointer (resource, (gpointer *)&state->resource);
+  state->entered = TRUE;
+
+  g_assert_false (dex_await_boolean (dex_ref (state->gate), &error));
+  g_assert_error (error, DEX_ERROR, DEX_ERROR_FIBER_CANCELLED);
+  g_clear_error (&error);
+  g_object_unref (resource);
+
+  return dex_future_new_true ();
+}
+
+static void
+test_task_group_cancel_waits_for_fiber (void)
+{
+  FiberCancelState state = { 0 };
+  DexTaskGroup *group = dex_task_group_new (DEX_TASK_GROUP_FLAGS_NONE);
+  DexTaskGroup *inner = dex_task_group_new (DEX_TASK_GROUP_FLAGS_NONE);
+  DexFuture *fiber;
+  GError *error = NULL;
+
+  state.gate = dex_promise_new ();
+  fiber = dex_scheduler_spawn (NULL, 0, cancelled_fiber, &state, NULL);
+  g_assert_true (dex_task_group_add (inner, dex_ref (fiber)));
+  g_assert_true (dex_task_group_add (group, dex_ref (DEX_FUTURE (inner))));
+
+  while (!state.entered)
+    g_main_context_iteration (NULL, TRUE);
+
+  dex_task_group_cancel (group);
+  g_assert_true (dex_future_is_pending (fiber));
+  g_assert_true (dex_future_is_pending (DEX_FUTURE (inner)));
+  g_assert_true (dex_future_is_pending (DEX_FUTURE (group)));
+  g_assert_nonnull (state.resource);
+
+  while (dex_future_is_pending (DEX_FUTURE (group)))
+    g_main_context_iteration (NULL, TRUE);
+
+  g_assert_null (state.resource);
+  g_assert_true (dex_future_is_resolved (fiber));
+  g_assert_true (dex_future_is_rejected (DEX_FUTURE (inner)));
+  g_assert_null (dex_future_get_value (DEX_FUTURE (group), &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+
+  g_clear_error (&error);
+  dex_clear (&fiber);
+  dex_clear (&state.gate);
+  dex_clear (&inner);
+  dex_clear (&group);
+}
+
+static void
+test_task_group_cancel_on_error_waits_for_fiber (void)
+{
+  FiberCancelState state = { 0 };
+  DexTaskGroup *group = dex_task_group_new (DEX_TASK_GROUP_FLAGS_CANCEL_ON_ERROR);
+  DexPromise *failure = dex_promise_new ();
+  DexFuture *fiber;
+  GError *error = NULL;
+
+  state.gate = dex_promise_new ();
+  fiber = dex_scheduler_spawn (NULL, 0, cancelled_fiber, &state, NULL);
+  g_assert_true (dex_task_group_add (group, dex_ref (fiber)));
+  g_assert_true (dex_task_group_add (group, dex_ref (DEX_FUTURE (failure))));
+
+  while (!state.entered)
+    g_main_context_iteration (NULL, TRUE);
+
+  dex_promise_reject (failure, g_error_new_literal (G_IO_ERROR, G_IO_ERROR_FAILED, "failed"));
+  g_assert_true (dex_future_is_pending (fiber));
+  g_assert_true (dex_future_is_pending (DEX_FUTURE (group)));
+  g_assert_nonnull (state.resource);
+
+  while (dex_future_is_pending (DEX_FUTURE (group)))
+    g_main_context_iteration (NULL, TRUE);
+
+  g_assert_null (state.resource);
+  g_assert_true (dex_future_is_resolved (fiber));
+  g_assert_null (dex_future_get_value (DEX_FUTURE (group), &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_FAILED);
+
+  g_clear_error (&error);
+  dex_clear (&fiber);
+  dex_clear (&state.gate);
+  dex_clear (&failure);
+  dex_clear (&group);
+}
+
+static void
+test_task_group_explicit_cancel_after_error (void)
+{
+  FiberCancelState state = { 0 };
+  DexTaskGroup *group = dex_task_group_new (DEX_TASK_GROUP_FLAGS_CANCEL_ON_ERROR);
+  DexPromise *failure = dex_promise_new ();
+  DexFuture *fiber;
+  GError *error = NULL;
+
+  state.gate = dex_promise_new ();
+  fiber = dex_scheduler_spawn (NULL, 0, cancelled_fiber, &state, NULL);
+  g_assert_true (dex_task_group_add (group, dex_ref (fiber)));
+  g_assert_true (dex_task_group_add (group, dex_ref (DEX_FUTURE (failure))));
+
+  while (!state.entered)
+    g_main_context_iteration (NULL, TRUE);
+
+  dex_promise_reject (failure, g_error_new_literal (G_IO_ERROR,
+                                                    G_IO_ERROR_FAILED,
+                                                    "failed"));
+  g_assert_true (dex_future_is_pending (fiber));
+  g_assert_true (dex_future_is_pending (DEX_FUTURE (group)));
+  g_assert_nonnull (state.resource);
+
+  dex_task_group_cancel (group);
+
+  while (dex_future_is_pending (DEX_FUTURE (group)))
+    g_main_context_iteration (NULL, TRUE);
+
+  g_assert_null (state.resource);
+  g_assert_null (dex_future_get_value (DEX_FUTURE (group), &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+
+  g_clear_error (&error);
+  dex_clear (&fiber);
+  dex_clear (&state.gate);
+  dex_clear (&failure);
+  dex_clear (&group);
+}
+
 static DexFuture *
 deferred_cancel_callback (gpointer data)
 {
@@ -412,10 +554,13 @@ main (int   argc,
   g_test_init (&argc, &argv, NULL);
 
   g_test_add_func ("/dex/task-group/cancel", test_task_group_cancel);
+  g_test_add_func ("/dex/task-group/cancel-waits-for-fiber", test_task_group_cancel_waits_for_fiber);
   g_test_add_func ("/dex/task-group/cancel-releases-children", test_task_group_cancel_releases_children);
   g_test_add_func ("/dex/task-group/cancel-deferred", test_task_group_cancel_deferred);
   g_test_add_func ("/dex/task-group/close-all-resolved", test_task_group_close_all_resolved);
   g_test_add_func ("/dex/task-group/cancel-on-error", test_task_group_cancel_on_error);
+  g_test_add_func ("/dex/task-group/cancel-on-error-waits-for-fiber", test_task_group_cancel_on_error_waits_for_fiber);
+  g_test_add_func ("/dex/task-group/explicit-cancel-after-error", test_task_group_explicit_cancel_after_error);
   g_test_add_func ("/dex/task-group/cancel-on-error-multiple-children", test_task_group_cancel_on_error_multiple_children);
   g_test_add_func ("/dex/task-group/reject-duplicate-child", test_task_group_reject_duplicate_child);
   g_test_add_func ("/dex/task-group/timeout-cancels-children", test_task_group_timeout_cancels_children);

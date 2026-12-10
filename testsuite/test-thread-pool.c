@@ -316,7 +316,7 @@ test_task_group_cancel (void)
   g_assert_true (dex_task_group_add (group, dex_ref (pending)));
 
   dex_task_group_cancel (group);
-  g_assert_true (dex_future_is_rejected (DEX_FUTURE (group)));
+  g_assert_true (dex_future_is_pending (DEX_FUTURE (group)));
   g_assert_true (dex_future_is_pending (active));
   g_assert_null (dex_future_get_value (pending, &error));
   g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
@@ -329,6 +329,7 @@ test_task_group_cancel (void)
   dex_promise_resolve_int (promise, 42);
   close_pool (pool);
   g_assert_cmpint (dex_await_int (active, NULL), ==, 42);
+  g_assert_true (dex_future_is_rejected (DEX_FUTURE (group)));
   wait_destroyed (&running);
   g_assert_cmpint (running.called, ==, 1);
   g_assert_cmpint (queued.called, ==, 0);

@@ -40,6 +40,7 @@ typedef struct _DexTaskGroup
   guint              n_rejected;
   guint              closed : 1;
   guint              cancelled : 1;
+  guint              explicitly_cancelled : 1;
   guint              pushed : 1;
 } DexTaskGroup;
 
@@ -53,22 +54,21 @@ typedef struct _DexTaskGroupClass
  *
  * A structured scope for related [class@Dex.Future] instances.
  *
- * A task group owns the futures added to it until the group is closed or
- * cancelled. The group itself is also a [class@Dex.Future], so callers can
- * await the scope to learn when all tracked futures have finished.
+ * A task group owns the futures added to it until they complete. The group is
+ * also a [class@Dex.Future], so callers can await all tracked work.
  *
  * Use [method@Dex.TaskGroup.add] to attach futures explicitly, or pass `NULL`
  * to [method@Dex.TaskGroup.add] after pushing a thread-default group with
  * [method@Dex.TaskGroup.push_thread_default]. Close the group with
  * [method@Dex.TaskGroup.close] once no more futures will be added.
  *
- * Cancellation is stronger than ordinary discard-driven cleanup: calling
- * [method@Dex.TaskGroup.cancel] cancels all tracked children, including nested
- * task groups, and completes the task group with a cancellation error. Thread
- * pool jobs that have already started retain their eventual value or error;
- * cancellation prevents queued jobs from starting. When
- * [method@Dex.TaskGroup.close] is used instead, the task group resolves only
- * after every tracked future has resolved or rejected.
+ * [method@Dex.TaskGroup.cancel] requests cancellation of all tracked children,
+ * including nested task groups. The group rejects with a cancellation error
+ * after its children complete. Running fibers finish through their normal exit
+ * path, and running thread pool jobs retain their eventual value or error.
+ * Queued thread pool jobs can be cancelled before they start.
+ * [method@Dex.TaskGroup.close] completes after every tracked future has resolved
+ * or rejected.
  *
  * Developer note: always pair [method@Dex.TaskGroup.push_thread_default] with
  * [method@Dex.TaskGroup.pop_thread_default] on the same thread, and prefer
@@ -81,11 +81,9 @@ DEX_DEFINE_FINAL_TYPE (DexTaskGroup, dex_task_group, DEX_TYPE_FUTURE)
 #undef DEX_TYPE_TASK_GROUP
 #define DEX_TYPE_TASK_GROUP dex_task_group_type
 
-static void dex_task_group_cancel_child       (DexTaskGroup *group,
-                                               DexFuture    *future);
-static void dex_task_group_complete_cancelled (DexTaskGroup *group,
-                                               const GError *no_copy,
-                                               GError       *copied);
+static void dex_task_group_cancel_child       (DexFuture    *future);
+static void dex_task_group_cancel_future      (DexFuture    *future,
+                                               const GError *error);
 static void dex_task_group_discard            (DexFuture    *future);
 
 static const GError *static_cancelled;
@@ -156,10 +154,15 @@ dex_task_group_propagate (DexFuture *future,
       if (group->closed && group->n_pending == 0)
         {
           should_complete = TRUE;
-          resolved = (group->n_rejected == 0);
+          resolved = !group->cancelled && group->n_rejected == 0;
 
-          if (!resolved && group->first_error != NULL && error == NULL)
-            error = g_error_copy (group->first_error);
+          if (!resolved && error == NULL)
+            {
+              if (group->first_error != NULL)
+                error = g_error_copy (group->first_error);
+              else if (group->cancelled)
+                error = g_error_copy (static_cancelled);
+            }
         }
     }
 
@@ -182,13 +185,8 @@ dex_task_group_propagate (DexFuture *future,
       GPtrArray *children = dex_task_group_ref_children (group);
 
       for (guint i = 0; i < children->len; i++)
-        dex_task_group_cancel_child (group, g_ptr_array_index (children, i));
+        dex_task_group_cancel_child (g_ptr_array_index (children, i));
       g_ptr_array_unref (children);
-
-      dex_task_group_complete_cancelled (group,
-                                         static_cancelled,
-                                         g_steal_pointer (&error));
-      return TRUE;
     }
 
   if (should_complete)
@@ -261,6 +259,7 @@ dex_task_group_class_init (DexTaskGroupClass *klass)
   object_class->finalize = dex_task_group_finalize;
   future_class->propagate = dex_task_group_propagate;
   future_class->discard = dex_task_group_discard;
+  future_class->cancel = dex_task_group_cancel_future;
 
   static_cancelled = g_error_new_literal (G_IO_ERROR,
                                           G_IO_ERROR_CANCELLED,
@@ -274,6 +273,13 @@ dex_task_group_init (DexTaskGroup *group)
 
 static void
 dex_task_group_discard (DexFuture *future)
+{
+  dex_task_group_cancel (DEX_TASK_GROUP (future));
+}
+
+static void
+dex_task_group_cancel_future (DexFuture    *future,
+                              const GError *error)
 {
   dex_task_group_cancel (DEX_TASK_GROUP (future));
 }
@@ -355,7 +361,7 @@ dex_task_group_add (DexTaskGroup *group,
  *
  * Close the group to new tasks.
  *
- * Returns: (transfer full): a [class@Dex.Future] that resolves when all the
+ * Returns: (transfer full): a [class@Dex.Future] that completes when all the
  *   collected futures have resolved or rejected.
  *
  * Since: 1.2
@@ -372,9 +378,14 @@ dex_task_group_close (DexTaskGroup *group)
   group->closed = TRUE;
   if (group->n_pending == 0 && DEX_FUTURE (group)->status == DEX_FUTURE_STATUS_PENDING)
     {
-      resolved = (group->n_rejected == 0);
-      if (!resolved && group->first_error != NULL)
-        error = g_error_copy (group->first_error);
+      resolved = !group->cancelled && group->n_rejected == 0;
+      if (!resolved)
+        {
+          if (group->first_error != NULL)
+            error = g_error_copy (group->first_error);
+          else if (group->cancelled)
+            error = g_error_copy (static_cancelled);
+        }
     }
   dex_object_unlock (group);
 
@@ -396,76 +407,45 @@ dex_task_group_close (DexTaskGroup *group)
 }
 
 static void
-dex_task_group_cancel_child (DexTaskGroup *group,
-                             DexFuture    *future)
+dex_task_group_cancel_child (DexFuture *future)
 {
-  dex_object_lock (group);
-
-  if (g_atomic_pointer_get (&future->task_group) != group)
-    {
-      dex_object_unlock (group);
-      return;
-    }
-
-  g_queue_unlink (&group->futures, &future->task_group_link);
-  g_atomic_pointer_set (&future->task_group, NULL);
-
-  if (group->n_pending > 0)
-    group->n_pending--;
-
-  dex_object_unlock (group);
-
   dex_future_cancel (future, static_cancelled);
-  dex_future_discard (future, DEX_FUTURE (group));
-
-  dex_unref (future);
-}
-
-static void
-dex_task_group_complete_cancelled (DexTaskGroup *group,
-                                   const GError *no_copy,
-                                   GError       *copied)
-{
-  g_assert (DEX_IS_TASK_GROUP (group));
-  g_assert (no_copy != NULL || copied != NULL);
-
-  if (dex_future_get_status (DEX_FUTURE (group)) == DEX_FUTURE_STATUS_PENDING)
-    {
-      if (copied != NULL)
-        dex_future_complete (DEX_FUTURE (group), NULL, g_steal_pointer (&copied));
-      else
-        dex_future_complete (DEX_FUTURE (group), NULL, g_error_copy (no_copy));
-    }
-
-  g_clear_error (&copied);
 }
 
 void
 dex_task_group_cancel (DexTaskGroup *group)
 {
   GPtrArray *children;
+  gboolean should_complete;
 
   g_return_if_fail (DEX_IS_TASK_GROUP (group));
 
   dex_object_lock (group);
-  if (group->cancelled)
+  if (group->explicitly_cancelled ||
+      DEX_FUTURE (group)->status != DEX_FUTURE_STATUS_PENDING)
     {
       dex_object_unlock (group);
       return;
     }
 
-  group->n_pending = 0;
+  group->explicitly_cancelled = TRUE;
   group->cancelled = TRUE;
   group->closed = TRUE;
+  g_clear_error (&group->first_error);
 
   dex_object_unlock (group);
 
   children = dex_task_group_ref_children (group);
   for (guint i = 0; i < children->len; i++)
-    dex_task_group_cancel_child (group, g_ptr_array_index (children, i));
+    dex_task_group_cancel_child (g_ptr_array_index (children, i));
   g_ptr_array_unref (children);
 
-  dex_task_group_complete_cancelled (group, static_cancelled, NULL);
+  dex_object_lock (group);
+  should_complete = group->n_pending == 0;
+  dex_object_unlock (group);
+
+  if (should_complete)
+    dex_future_complete (DEX_FUTURE (group), NULL, g_error_copy (static_cancelled));
 }
 
 void
