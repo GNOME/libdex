@@ -80,6 +80,6 @@ thing_finish (Thing         *thing,
 
 # Safety Notes
 
-One thing that Libdex handles better than `GTask` is ensuring that your `user_data` is destroyed on the proper thread.
-The design of [class@Dex.Block] was done in such a way that both the result and `user_data` are passed back to the owning thread at the same time.
-This ensures that your `user_data` will never be finalized on the wrong thread.
+Libdex provides better safety than `GTask` by ensuring that your `user_data` is destroyed on the appropriate thread.
+Internally, libdex represents this continuation lifecycle as a `DexThunk` to ensure destruction happens within the appropriate scheduler.
+This lets developers be certain thread-affine state like a `GtkWidget` will dispose on the main thread.
