@@ -197,6 +197,13 @@ dex_fiber_scheduler_set_queue (DexFiberScheduler *scheduler,
 }
 
 static void
+dex_fiber_cancel (DexFuture    *future,
+                  const GError *error)
+{
+  dex_future_abandon (future);
+}
+
+static void
 dex_fiber_discard (DexFuture *future)
 {
   DexFiber *fiber = DEX_FIBER (future);
@@ -306,6 +313,7 @@ dex_fiber_class_init (DexFiberClass *fiber_class)
   object_class->finalize = dex_fiber_finalize;
 
   future_class->discard = dex_fiber_discard;
+  future_class->cancel = dex_fiber_cancel;
   future_class->propagate = dex_fiber_propagate;
 
   if (cancelled_future == NULL)
