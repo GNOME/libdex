@@ -10,6 +10,9 @@ programming with futures.
 
 Libdex depends on GLib 2.68 or newer.
 
+See [How-to Guides](howto.html) for topics that come up when using Libdex in
+applications and libraries.
+
 ## Building
 
 To build a program that uses `libdex`, you can use the following command to get
