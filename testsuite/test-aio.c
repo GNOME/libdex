@@ -464,11 +464,11 @@ test_aio_unconsumed_fd (void)
   for (guint foreign_thread = 0; foreign_thread < 2; foreign_thread++)
     {
       DexFuture *future;
+      GPollFD poll_fd = { 0 };
       char byte;
       int fds[2];
 
       g_assert_cmpint (pipe (fds), ==, 0);
-      g_assert_cmpint (fcntl (fds[0], F_SETFL, O_NONBLOCK), ==, 0);
       future = dex_future_new_for_fd (fds[1]);
 
       if (foreign_thread)
@@ -483,6 +483,10 @@ test_aio_unconsumed_fd (void)
         }
 
       test_aio_wait_closed (fds[1]);
+      poll_fd.fd = fds[0];
+      poll_fd.events = G_IO_IN | G_IO_HUP;
+      g_assert_cmpint (g_poll (&poll_fd, 1, 5000), ==, 1);
+      g_assert_cmpint (poll_fd.revents & G_IO_HUP, !=, 0);
       g_assert_cmpint (read (fds[0], &byte, 1), ==, 0);
       g_assert_cmpint (close (fds[0]), ==, 0);
     }
