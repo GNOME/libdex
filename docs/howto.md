@@ -524,6 +524,174 @@ See [Channels](channels.html) and [Task Groups](task-groups.html). For
 [Asynchronous IO](aio.html), keep buffers alive until I/O completes, including
 during worker shutdown.
 
+### Avoiding Reference Cycles in Worker Fibers
+
+If a service owns its worker future and the worker holds a strong reference
+to the service, you have a reference cycle. The service stays alive while
+the worker waits for the channel to close, and `dispose` never gets to
+close it.
+
+Give the worker its own reference to the channel and a `GWeakRef` to the
+service. After receiving a message, use `g_weak_ref_get()` to acquire the
+service for that iteration. Here `my_service_handle_message()` runs
+synchronously, so the reference is released before the next await.
+
+```c
+typedef struct
+{
+  DexChannel *channel;
+  GWeakRef service;
+} WorkerData;
+
+static void
+worker_data_free (gpointer user_data)
+{
+  WorkerData *data = user_data;
+
+  g_weak_ref_clear (&data->service);
+  dex_unref (data->channel);
+  g_free (data);
+}
+
+static DexFuture *
+service_worker (gpointer user_data)
+{
+  WorkerData *data = user_data;
+  g_autoptr(GError) error = NULL;
+
+  for (;;)
+    {
+      g_autofree char *message = NULL;
+      g_autoptr(MyService) service = NULL;
+
+      if (!(message = dex_await_string (dex_channel_receive (data->channel), &error)))
+        break;
+
+      if (!(service = g_weak_ref_get (&data->service)))
+        {
+          dex_channel_close_receive (data->channel);
+          return dex_future_new_true ();
+        }
+
+      my_service_handle_message (service, message);
+    }
+
+  dex_channel_close_receive (data->channel);
+  return dex_future_new_true ();
+}
+
+static void
+my_service_start_worker (MyService *self)
+{
+  WorkerData *data = g_new0 (WorkerData, 1);
+
+  data->channel = dex_ref (self->channel);
+  g_weak_ref_init (&data->service, self);
+
+  self->worker = dex_scheduler_spawn (NULL, 0, service_worker,
+                                      data, worker_data_free);
+}
+
+static void
+my_service_dispose (GObject *object)
+{
+  MyService *self = MY_SERVICE (object);
+
+  if (self->channel != NULL)
+    dex_channel_close_receive (self->channel);
+
+  dex_clear (&self->worker);
+  dex_clear (&self->channel);
+
+  G_OBJECT_CLASS (my_service_parent_class)->dispose (object);
+}
+```
+
+Close the receive side in `dispose()` to wake the worker and discard queued
+messages. To drain the queue, close the send side and await the worker from an
+explicit shutdown method instead of using `dispose()`.
+
+If processing a message needs to await, take a copy or reference to the data it
+needs and release the service before awaiting. Holding the service across the
+await can keep `dispose()` from running.
+
+To share several fields, put them in a private refcounted struct. Here the
+service and worker share a channel and a message prefix. The service keeps
+the initial reference and gives the fiber its own.
+
+```c
+typedef struct
+{
+  DexChannel *channel;
+  char *prefix;
+} WorkerState;
+
+static void
+worker_state_clear (gpointer user_data)
+{
+  WorkerState *state = user_data;
+
+  dex_unref (state->channel);
+  g_free (state->prefix);
+}
+
+static void
+worker_state_unref (gpointer user_data)
+{
+  g_atomic_rc_box_release_full (user_data, worker_state_clear);
+}
+
+static DexFuture *
+print_prefixed_messages (gpointer user_data)
+{
+  WorkerState *state = user_data;
+  g_autoptr(GError) error = NULL;
+
+  for (;;)
+    {
+      g_autofree char *message = NULL;
+
+      if (!(message = dex_await_string (dex_channel_receive (state->channel), &error)))
+        break;
+
+      g_print ("%s%s\n", state->prefix, message);
+    }
+
+  dex_channel_close_receive (state->channel);
+
+  if (g_error_matches (error, DEX_ERROR, DEX_ERROR_CHANNEL_CLOSED))
+    return dex_future_new_true ();
+
+  return dex_future_new_for_error (g_steal_pointer (&error));
+}
+
+static void
+my_service_start_worker (MyService  *self,
+                         const char *prefix)
+{
+  self->state = g_atomic_rc_box_new0 (WorkerState);
+  self->state->channel = dex_channel_new (16);
+  self->state->prefix = g_strdup (prefix);
+  self->worker = dex_scheduler_spawn (NULL, 0, print_prefixed_messages,
+                                      g_atomic_rc_box_acquire (self->state),
+                                      worker_state_unref);
+}
+```
+
+In `dispose()`, close the channel and release the service's references.
+The fiber's destroy notify releases its reference to the state.
+
+```c
+if (self->state != NULL)
+  dex_channel_close_receive (self->state->channel);
+
+dex_clear (&self->worker);
+g_clear_pointer (&self->state, worker_state_unref);
+```
+
+Keep references back to the service weak, including in queued messages.
+If you share mutable state across threads, synchronize access to it.
+
 ### Building IPC Clients and Services
 
 Use the D-Bus wrappers for individual calls. This fiber connects to the
