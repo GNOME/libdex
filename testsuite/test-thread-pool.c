@@ -259,11 +259,11 @@ test_dropped (void)
       DexFuture *closed;
       DexWeakRef weak;
 
+      g_async_queue_pop (state.entered);
       dex_weak_ref_init (&weak, future);
       if (discard)
         dex_unref (dex_future_all (dex_ref (future), NULL));
       dex_unref (future);
-      g_async_queue_pop (state.entered);
       while (g_main_context_iteration (NULL, FALSE));
       g_assert_cmpint (state.destroyed, ==, 0);
       g_async_queue_push (state.release, &state);
@@ -286,6 +286,47 @@ test_dropped (void)
       g_async_queue_unref (state.entered);
       g_async_queue_unref (state.release);
     }
+}
+
+static void
+test_discard_queued (void)
+{
+  DexThreadPool *pool;
+  DexFuture *pending;
+  GError *error = NULL;
+  JobState running = { 0 };
+  JobState queued = { .owner = g_thread_self () };
+  DexFuture *first;
+  DexFuture *last;
+
+  if (!in_subprocess ())
+    return;
+
+  pool = dex_thread_pool_new (1);
+  running.entered = g_async_queue_new ();
+  running.release = g_async_queue_new ();
+  dex_unref (dex_thread_pool_submit (pool, NULL, run_job, &running, NULL));
+  g_async_queue_pop (running.entered);
+
+  pending = dex_thread_pool_submit (pool, NULL, run_job, &queued, destroy_job);
+  first = dex_future_all (dex_ref (pending), NULL);
+  last = dex_future_all (dex_ref (pending), NULL);
+
+  dex_unref (first);
+  g_assert_true (dex_future_is_pending (pending));
+  dex_unref (last);
+  g_assert_null (dex_future_get_value (pending, &error));
+  g_assert_error (error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
+  wait_destroyed (&queued);
+
+  g_async_queue_push (running.release, &running);
+  close_pool (pool);
+  g_assert_cmpint (queued.called, ==, 0);
+  g_clear_error (&error);
+  dex_unref (pending);
+  dex_unref (pool);
+  g_async_queue_unref (running.entered);
+  g_async_queue_unref (running.release);
 }
 
 static void
@@ -653,6 +694,7 @@ main (int   argc,
   g_test_add_func ("/Dex/ThreadPool/nested", test_nested);
   g_test_add_func ("/Dex/ThreadPool/results", test_results);
   g_test_add_func ("/Dex/ThreadPool/dropped", test_dropped);
+  g_test_add_func ("/Dex/ThreadPool/discard-queued", test_discard_queued);
   g_test_add_func ("/Dex/ThreadPool/task-group-cancel", test_task_group_cancel);
   g_test_add_func ("/Dex/ThreadPool/captured-scheduler", test_captured_scheduler);
   g_test_add_func ("/Dex/ThreadPool/shutdown", test_shutdown);

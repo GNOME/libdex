@@ -268,12 +268,24 @@ dex_thread_pool_job_cancel (DexFuture    *future,
 }
 
 static void
+dex_thread_pool_job_discard (DexFuture *future)
+{
+  GError *error = g_error_new_literal (G_IO_ERROR,
+                                       G_IO_ERROR_CANCELLED,
+                                       "Thread pool job was discarded");
+
+  dex_thread_pool_job_cancel (future, error);
+  g_error_free (error);
+}
+
+static void
 dex_thread_pool_job_class_init (DexThreadPoolJobClass *klass)
 {
   DexFutureClass *future_class = DEX_FUTURE_CLASS (klass);
 
   future_class->propagate = dex_thread_pool_job_propagate;
   future_class->cancel = dex_thread_pool_job_cancel;
+  future_class->discard = dex_thread_pool_job_discard;
 }
 
 static void
@@ -520,8 +532,9 @@ dex_thread_pool_get_n_threads (DexThreadPool *pool)
  * @thread_func. Returning %NULL resolves to %TRUE. The worker can run another
  * job as soon as @thread_func returns, without waiting for its future.
  *
- * [method@Dex.TaskGroup.cancel] cancels jobs that have not started. Once a
- * worker claims a job, it completes with the worker's value or error instead.
+ * [method@Dex.TaskGroup.cancel] and discarding the last dependent cancel jobs
+ * that have not started. Once a worker claims a job, it completes with the
+ * worker's value or error.
  *
  * Callback data remains alive until the returned result completes, even if the
  * submission future is dropped or discarded. It is freed on the submitting
