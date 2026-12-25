@@ -50,7 +50,7 @@
 # define USE_UCONTEXT 0
 #endif
 
-#if defined(__OpenBSD__) || defined(__mips__)
+#if defined(__OpenBSD__) || (defined(__mips__) && !defined(HAVE_UCONTEXT_H))
 #include <stdint.h>
 # undef USE_UCONTEXT
 # define USE_UCONTEXT 0
@@ -97,10 +97,8 @@ extern void  makecontext(ucontext_t*, void(*)(void), int, ...);
 # include "amd64-ucontext.h"
 #endif
 
-#if defined(__linux__) && defined(__mips__)
-# if !defined(HAVE_UCONTEXT_H)
-#  include "mips-ucontext.h"
-# endif
+#if defined(__linux__) && defined(__mips__) && !defined(HAVE_UCONTEXT_H)
+# include "mips-ucontext.h"
 extern int getcontext (ucontext_t *ucp);
 extern int setcontext(const ucontext_t *ucp);
 extern int swapcontext(ucontext_t *oucp, const ucontext_t *ucp);
